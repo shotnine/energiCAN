@@ -1,0 +1,205 @@
+import Foundation
+
+/// Read-only diagnostic requests. Nothing here writes to or clears anything on the bike.
+@MainActor
+final class Diagnostics: ObservableObject {
+    struct DTC: Identifiable, Hashable {
+        var id: String { code + status }
+        let code: String
+        let status: String
+        let source: String
+    }
+
+    struct DongleCheck: Identifiable {
+        let id = UUID()
+        let name: String
+        let passed: Bool?
+        let detail: String
+    }
+
+    @Published private(set) var dtcs: [DTC] = []
+    @Published private(set) var checks: [DongleCheck] = []
+    @Published private(set) var running = false
+    @Published var message: String?
+
+    // UDS target. The bike's diagnostic addressing isn't publicly documented,
+    // so these are editable. 7DF/7E8 are the standard OBD-II defaults.
+    @Published var requestHeader: String = UserDefaults.standard.string(forKey: "diag.header") ?? "7DF" {
+        didSet { UserDefaults.standard.set(requestHeader, forKey: "diag.header") }
+    }
+    @Published var extendedAddress: String = UserDefaults.standard.string(forKey: "diag.cea") ?? "" {
+        didSet { UserDefaults.standard.set(extendedAddress, forKey: "diag.cea") }
+    }
+
+    private let elm: ELM327
+    private let frames: FrameStore
+
+    init(elm: ELM327, frames: FrameStore) {
+        self.elm = elm
+        self.frames = frames
+    }
+
+    // MARK: - Dongle quality test
+
+    /// Checks the things that matter for this bike: real ELM version, ATCEA support,
+    /// and whether monitoring keeps up without BUFFER FULL.
+    func runDongleCheck() async {
+        running = true
+        checks = []
+        defer { running = false }
+        await elm.stopMonitor()
+
+        let ati = (try? await elm.command("ATI").joined(separator: " ")) ?? ""
+        let version = ati.range(of: #"v?(\d+\.\d+)"#, options: .regularExpression).map { String(ati[$0]) } ?? "?"
+        let num = Double(version.trimmingCharacters(in: CharacterSet(charactersIn: "v"))) ?? 0
+        let isSTN = ati.uppercased().contains("STN")
+        checks.append(DongleCheck(
+            name: "Version (ATI)",
+            passed: isSTN || (num >= 1.4 && num < 2.0) ? true : (num >= 2.0 ? nil : false),
+            detail: ati.isEmpty ? "No reply" :
+                ati + (num >= 2.0 ? " (versions labelled 2.x are often clones; check the next items)" : "")
+        ))
+
+        let at1 = (try? await elm.command("AT@1").joined(separator: " ")) ?? ""
+        checks.append(DongleCheck(name: "Device description (AT@1)",
+                                  passed: at1.isEmpty || at1 == "?" ? false : true,
+                                  detail: at1.isEmpty ? "No reply" : at1))
+
+        let cea = (try? await elm.command("ATCEA F1")) ?? []
+        let ceaOK = cea.contains("OK")
+        checks.append(DongleCheck(name: "CAN extended addressing (ATCEA F1)", passed: ceaOK,
+                                  detail: ceaOK ? "Supported" : "Not supported (reply: \(cea.joined(separator: " ")))"))
+        _ = try? await elm.command("ATCEA")  // turn it back off
+
+        // 3-second monitor test on ID 200.
+        frames.clear()
+        do {
+            try await elm.startMonitor(filter: CANFilter(id: "200", mask: ""))
+            try await Task.sleep(nanoseconds: 3_000_000_000)
+            frames.publish()
+            let count: Int = frames.entries.first(where: { $0.id == 0x200 })?.count ?? 0
+            let overflows = elm.overflowCount
+            await elm.stopMonitor()
+            let pass = count > 0 && overflows == 0
+            checks.append(DongleCheck(
+                name: "Monitor 0x200 for 3 s (ignition on)",
+                passed: pass,
+                detail: "\(count) frames, \(overflows) × BUFFER FULL" +
+                    (count == 0 ? " · is the ignition on?" : "")
+            ))
+        } catch {
+            checks.append(DongleCheck(name: "Monitor test", passed: false, detail: error.localizedDescription))
+        }
+    }
+
+    // MARK: - Fault codes
+
+    /// Standard OBD-II Mode 03 (stored DTCs).
+    func readOBDCodes() async {
+        await withISOTP {
+            let lines = try await elm.command("03", timeout: 6)
+            let bytes = Self.payload(from: lines)
+            var out: [DTC] = []
+            if let start = bytes.firstIndex(of: 0x43) {
+                var i = start + 1
+                // CAN responses carry a count byte after 0x43.
+                if (bytes.count - i) % 2 == 1 { i += 1 }
+                while i + 1 < bytes.count {
+                    let a = bytes[i], b = bytes[i + 1]
+                    if a != 0 || b != 0 {
+                        out.append(DTC(code: Self.obdCode(a, b), status: "stored", source: "OBD 03"))
+                    }
+                    i += 2
+                }
+            }
+            return out
+        }
+    }
+
+    /// UDS ReadDTCInformation, reportDTCByStatusMask (19 02 FF).
+    func readUDSCodes() async {
+        await withISOTP {
+            let lines = try await elm.command("1902FF", timeout: 6)
+            let bytes = Self.payload(from: lines)
+            var out: [DTC] = []
+            if let idx = Self.find([0x59, 0x02], in: bytes) {
+                var i = idx + 3   // 59 02 <availabilityMask>
+                while i + 3 < bytes.count {
+                    let code = String(format: "%02X%02X%02X", bytes[i], bytes[i + 1], bytes[i + 2])
+                    out.append(DTC(code: code, status: Self.udsStatus(bytes[i + 3]), source: "UDS 19 02"))
+                    i += 4
+                }
+            } else if let neg = Self.find([0x7F, 0x19], in: bytes), neg + 2 < bytes.count {
+                throw NSError(domain: "UDS", code: Int(bytes[neg + 2]), userInfo: [
+                    NSLocalizedDescriptionKey: String(format: "ECU refused the request (NRC 0x%02X)", bytes[neg + 2]),
+                ])
+            }
+            return out
+        }
+    }
+
+    private func withISOTP(_ body: () async throws -> [DTC]) async {
+        running = true
+        message = nil
+        defer { running = false }
+        await elm.stopMonitor()
+        do {
+            try await elm.expectOK("ATCAF1")   // let the adapter handle ISO-TP framing
+            try await elm.expectOK("ATH0")
+            try await elm.expectOK("ATSH \(requestHeader)")
+            let cea = extendedAddress.trimmingCharacters(in: .whitespaces)
+            if !cea.isEmpty { try await elm.expectOK("ATCEA \(cea)") }
+            let result = try await body()
+            dtcs = result
+            message = result.isEmpty ? "No fault codes reported." : nil
+        } catch {
+            message = error.localizedDescription
+        }
+        // Restore monitor-friendly settings.
+        _ = try? await elm.command("ATCEA")
+        _ = try? await elm.command("ATH1")
+        _ = try? await elm.command("ATCAF0")
+    }
+
+    // MARK: - Parsing helpers
+
+    /// Joins ELM ISO-TP output into bytes. Handles "0: 59 02 ..." multi-frame lines
+    /// and drops the leading length line.
+    static func payload(from lines: [String]) -> [UInt8] {
+        var bytes: [UInt8] = []
+        for raw in lines {
+            var line = raw.replacingOccurrences(of: " ", with: "")
+            if line == "NODATA" || line.contains("ERROR") || line == "?" || line.hasPrefix("SEARCHING") { continue }
+            if let colon = line.firstIndex(of: ":") { line = String(line[line.index(after: colon)...]) }
+            else if line.count == 3 { continue }   // multi-frame total length
+            var i = line.startIndex
+            while let j = line.index(i, offsetBy: 2, limitedBy: line.endIndex), i < line.endIndex {
+                if let b = UInt8(line[i..<j], radix: 16) { bytes.append(b) }
+                i = j
+            }
+        }
+        return bytes
+    }
+
+    static func find(_ pattern: [UInt8], in bytes: [UInt8]) -> Int? {
+        guard bytes.count >= pattern.count else { return nil }
+        for i in 0...(bytes.count - pattern.count) where Array(bytes[i..<(i + pattern.count)]) == pattern {
+            return i
+        }
+        return nil
+    }
+
+    static func obdCode(_ a: UInt8, _ b: UInt8) -> String {
+        let letter = ["P", "C", "B", "U"][Int(a >> 6)]
+        return letter + String(format: "%01X%01X%02X", (a >> 4) & 0x3, a & 0xF, b)
+    }
+
+    static func udsStatus(_ s: UInt8) -> String {
+        var parts: [String] = []
+        if s & 0x01 != 0 { parts.append("failing now") }
+        if s & 0x08 != 0 { parts.append("confirmed") }
+        if s & 0x04 != 0 { parts.append("pending") }
+        if s & 0x80 != 0 { parts.append("warning lamp") }
+        return parts.isEmpty ? String(format: "status 0x%02X", s) : parts.joined(separator: ", ")
+    }
+}

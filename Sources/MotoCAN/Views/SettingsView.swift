@@ -1,0 +1,358 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @EnvironmentObject var modes: ModeController
+    @EnvironmentObject var transport: BLETransport
+    @EnvironmentObject var elm: ELM327
+    @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var charging: ChargeController
+    @EnvironmentObject var model: AppModel
+    @AppStorage("useMiles") private var useMiles = false
+    @AppStorage("useFahrenheit") private var useFahrenheitSetting = false
+    @AppStorage("autoGoLive") private var autoGoLive = true
+    @AppStorage("riskNoticeEveryLaunch") private var riskEveryLaunch = false
+    @State private var pendingAck: PendingAck?
+
+    struct PendingAck: Identifiable {
+        let id = UUID()
+        let title: String
+        let message: String
+        let confirm: () -> Void
+    }
+
+    /// A toggle binding that asks for a one-time acknowledgement the first time it's switched on.
+    private func guarded(_ base: Binding<Bool>, ack key: String, title: String, message: String) -> Binding<Bool> {
+        Binding(
+            get: { base.wrappedValue },
+            set: { on in
+                if on && !UserDefaults.standard.bool(forKey: key) {
+                    pendingAck = PendingAck(title: title, message: message) {
+                        UserDefaults.standard.set(true, forKey: key)
+                        base.wrappedValue = true
+                    }
+                } else {
+                    base.wrappedValue = on
+                }
+            })
+    }
+    @AppStorage("clock.sendLocal") private var clockLocal = false
+    @AppStorage("clock.offsetMin") private var clockAdjust = 10
+    @State private var confirmClock = false
+    @State private var clockStatus: String?
+    @AppStorage("ride.regenGreen") private var regenGreen = true
+    @AppStorage("ride.lockReminder") private var lockReminder = false
+    @AppStorage("ride.showStand") private var showStand = true
+    @AppStorage("ride.showParkAssist") private var showParkAssist = true
+    @AppStorage("ride.showAge") private var showAge = true
+    @AppStorage("ride.showGo") private var showGo = true
+    @AppStorage("ride.showBlinkers") private var showBlinkers = true
+    @AppStorage("ride.tripPage") private var tripPage = true
+    @AppStorage("ride.tiltPage") private var tiltPage = true
+    @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
+    @AppStorage("ride.drawWarm") private var drawWarm = true
+    @AppStorage("range.conservative") private var conservative = false
+    @AppStorage("range.basis") private var rangeBasis = "recent"
+    @AppStorage("range.speedKmh") private var fixedKmh = 110.0
+    @AppStorage("range.reserve") private var reserve = 10.0
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("Go live automatically", isOn: $autoGoLive)
+                } header: {
+                    Text("Connection")
+                } footer: {
+                    Text("Starts the live dashboard as soon as the dongle connects.")
+                }
+                Section("Units") {
+                    Picker("Distance and speed", selection: $useMiles) {
+                        Text("Kilometres").tag(false)
+                        Text("Miles").tag(true)
+                    }
+                    Picker("Temperature", selection: $useFahrenheitSetting) {
+                        Text("°C").tag(false)
+                        Text("°F").tag(true)
+                    }
+                }
+                Section {
+                    Toggle("Ride mode and regen controls", isOn: guarded($modes.enabled, ack: "ack.modeControls",
+                        title: "Turn on ride mode and regen controls?",
+                        message: "The app will be able to change your bike's ride mode and regen level, which changes how it accelerates and slows down. This uses community-researched commands, not an official feature. Use at your own risk."))
+                    if modes.enabled {
+                        Toggle("Allow changes while moving", isOn: $modes.allowWhileMoving)
+                    }
+                } header: {
+                    Text("Ride modes (experimental)")
+                } footer: {
+                    Text(modes.allowWhileMoving
+                         ? "⚠️ Changes while moving are on. A new ride mode or regen level changes how the bike accelerates and slows the moment it lands, and the app takes a second or two to send it. Only change modes when upright, steady and with the throttle settled, never mid-corner or while braking. You're responsible for using this safely."
+                         : "Tap the mode and regen buttons on the Ride screen to change them. Only works while the bike is stopped unless you allow it while moving. The app checks the bike actually switched. Changes are logged with the charge commands.")
+                }
+                Section {
+                    Toggle("Trip page (swipe left)", isOn: $tripPage)
+                    Toggle("Tilt page (swipe left)", isOn: $tiltPage)
+                    Picker("Throttle % on speed", selection: $throttleCorner) {
+                        Text("Off").tag("off")
+                        Text("Top left").tag("topLeading")
+                        Text("Top right").tag("topTrailing")
+                        Text("Bottom left").tag("bottomLeading")
+                        Text("Bottom right").tag("bottomTrailing")
+                    }
+                    Toggle("Disc lock reminder", isOn: $lockReminder)
+                    Toggle("Turn signal and hazard arrows", isOn: $showBlinkers)
+                    Toggle("Kickstand warning", isOn: $showStand)
+                    Toggle("Go indicator", isOn: $showGo)
+                    Toggle("Reverse / creep indicator", isOn: $showParkAssist)
+                    Toggle("Show how old indicators are", isOn: $showAge)
+                        .disabled(!showStand && !showParkAssist && !showGo)
+                    Toggle("Regen in green", isOn: $regenGreen)
+                    Toggle("Power and consumption in orange/red", isOn: $drawWarm)
+                } header: {
+                    Text("Ride screen")
+                } footer: {
+                    Text("Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                }
+                Section {
+                    Picker("Range shown", selection: $conservative) {
+                        Text("Bike's estimate").tag(false)
+                        Text("Conservative").tag(true)
+                    }
+                    if conservative {
+                        Picker("Based on", selection: $rangeBasis) {
+                            Text("Recent riding speed").tag("recent")
+                            Text("Fixed speed").tag("fixed")
+                        }
+                        Stepper(useMiles
+                                ? String(format: "%@ %.0f mph", rangeBasis == "fixed" ? "Speed" : "Until known:", fixedKmh / 1.609344)
+                                : String(format: "%@ %.0f km/h", rangeBasis == "fixed" ? "Speed" : "Until known:", fixedKmh),
+                                value: $fixedKmh, in: 40...180, step: useMiles ? 8.04672 : 10)
+                        Stepper(String(format: "Keep in reserve: %.0f %%", reserve), value: $reserve, in: 0...30, step: 5)
+                    }
+                } header: {
+                    Text("Range")
+                } footer: {
+                    Text(conservative
+                         ? "Range from the energy left, minus the reserve, at the chosen speed. Consumption comes from a speed model with 10 % padding, or your last 10 minutes of riding if that was worse. \"Recent riding speed\" uses your average moving speed over the last 10 minutes."
+                         : "Shows the range the bike's dash calculates.")
+                }
+                Section("Data") {
+                    NavigationLink {
+                        SignalsListView()
+                    } label: {
+                        LabeledContent("Signal map", value: "\(signals.signals.count)")
+                    }
+                    NavigationLink("Recorded logs") { LogsView() }
+                }
+                Section {
+                    Toggle("Charging controls", isOn: guarded($charging.enabled, ack: "ack.chargeControls",
+                        title: "Turn on charging controls?",
+                        message: "The app will be able to change the charge current, set the charge limit and stop charging. This uses community-researched commands, not an official feature. Use at your own risk."))
+                    if FileManager.default.fileExists(atPath: ChargeController.auditURL.path()) {
+                        ShareLink(item: ChargeController.auditURL) { Label("Charge command log", systemImage: "doc.text") }
+                    }
+                } header: {
+                    Text("Charging")
+                } footer: {
+                    Text("Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send asks for confirmation and is logged.")
+                }
+                Section {
+                    if let demo = model.demo {
+                        LabeledContent("Running", value: demo.label)
+                        Button("End demo", role: .destructive) { model.stopDemo() }
+                    }
+                    ForEach(DemoBus.Scenario.allCases) { sc in
+                        Button {
+                            Task { await model.startDemo(sc) }
+                        } label: {
+                            Label("Demo: \(sc.label)", systemImage: model.demo == sc ? "checkmark.circle.fill" : "play.circle")
+                        }
+                    }
+                } header: {
+                    Text("Demo mode")
+                } footer: {
+                    Text("Runs the whole app on a simulated bike, no dongle needed. Charging runs 60× faster, and charge commands go to the simulator, not the bike.")
+                }
+                Section {
+                    Button {
+                        confirmClock = true
+                    } label: {
+                        Label("Set bike clock to phone time", systemImage: "clock.arrow.2.circlepath")
+                    }
+                    .disabled(!(transport.isReady || model.demo != nil) || charging.busy)
+                    Picker("Time sent", selection: $clockLocal) {
+                        Text("UTC (Energica's way)").tag(false)
+                        Text("Local time").tag(true)
+                    }
+                    Stepper(clockAdjust == 0 ? "Clock offset: none" : String(format: "Clock offset: %+d min", clockAdjust),
+                            value: $clockAdjust, in: -60...60)
+                    if let clockStatus { Text(clockStatus).font(.footnote).foregroundStyle(.secondary) }
+                } header: {
+                    Text("Bike clock")
+                } footer: {
+                    Text("Energica's service tool sends UTC and the dash adds its own time zone. If the dash ends up hours off, switch to Local time. The offset is added to the time sent: +10 min is right for the bike this was tested on; set it to whatever makes your dash match.")
+                }
+                .confirmationDialog("Set the bike's clock?", isPresented: $confirmClock, titleVisibility: .visible) {
+                    Button("Set clock") { Task { await syncClock() } }
+                } message: {
+                    Text("Sends the phone's time to the bike. The bike can't report its time back, so check the dash afterwards.")
+                }
+                Section("Dongle") {
+                    LabeledContent("Status", value: transport.isReady ? "Connected" : "Not connected")
+                    if !elm.adapterInfo.isEmpty {
+                        LabeledContent("Adapter", value: elm.adapterInfo)
+                    }
+                    if transport.hasRememberedDevice {
+                        Button("Forget dongle", role: .destructive) { transport.forgetDevice() }
+                    }
+                }
+                Section {
+                    NavigationLink("Safety notice") { RiskNotice().navigationTitle("Safety notice") }
+                    Toggle("Show safety notice at every launch", isOn: $riskEveryLaunch)
+                    LabeledContent("Version", value: {
+                        let i = Bundle.main.infoDictionary
+                        let v = i?["CFBundleShortVersionString"] as? String ?? "?"
+                        let b = i?["CFBundleVersion"] as? String ?? "?"
+                        return "\(v) (\(b))"
+                    }())
+                    Text("energiCAN is an unofficial app, not made by or affiliated with Energica. It listens to the bike's data network through an OBD dongle. It only sends commands you ask for: read-only diagnostic requests, and, if you turn them on, charge controls, ride mode and regen changes, and the clock sync. It has no clear-codes functions. (The terminal sends exactly what you type, so use it with care.) Signal meanings come from community research and your own mapping, not official Energica data.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("About")
+                }
+            }
+            .navigationTitle("Settings")
+            .alert(item: $pendingAck) { a in
+                Alert(title: Text(a.title), message: Text(a.message),
+                      primaryButton: .destructive(Text("Turn on"), action: a.confirm),
+                      secondaryButton: .cancel())
+            }
+        }
+    }
+
+    private func syncClock() async {
+        let now = Date().addingTimeInterval(Double(clockAdjust) * 60)
+        guard let frame = BikeClock.frame(for: now, timeZone: clockLocal ? .current : TimeZone(identifier: "UTC")!) else {
+            clockStatus = "The phone's date is out of range."
+            return
+        }
+        do {
+            if try await charging.sendCommand("Set bike clock", [frame]) == nil {
+                clockStatus = "Busy with another command; try again."
+                return
+            }
+            clockStatus = "Sent \(now.formatted(date: .omitted, time: .shortened)). Check the bike's dash shows this time."
+        } catch {
+            clockStatus = "Couldn't send: \(error.localizedDescription)"
+        }
+    }
+}
+
+struct SignalsListView: View {
+    @AppStorage("useFahrenheit") private var useFahrenheit = false
+    @EnvironmentObject var signals: SignalStore
+    @State private var editing: SignalDef?
+    @State private var importing = false
+    @State private var importError: String?
+
+    var body: some View {
+        List {
+            ForEach(signals.signals) { def in
+                Button {
+                    editing = def
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            HStack(spacing: 4) {
+                                Text(def.name).foregroundStyle(.primary)
+                                if def.verified {
+                                    Image(systemName: "checkmark.seal.fill").foregroundStyle(.green).font(.caption)
+                                }
+                            }
+                            Text("\(def.canID) · byte \(def.startByte)+\(def.length) · ×\(def.scale.formatted()) \(def.role == .none ? "" : "· " + def.role.label)")
+                                .font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(signals.readings[def.id].map { def.displayString($0.value, fahrenheit: useFahrenheit, miles: UserDefaults.standard.bool(forKey: "useMiles")) } ?? "")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onDelete { signals.signals.remove(atOffsets: $0) }
+            .onMove { signals.signals.move(fromOffsets: $0, toOffset: $1) }
+
+            if let importError {
+                Text(importError).foregroundStyle(.orange)
+            }
+        }
+        .overlay {
+            if signals.signals.isEmpty {
+                ContentUnavailableView("No signals", systemImage: "map",
+                                       description: Text("Add one here or from the Sniffer."))
+            }
+        }
+        .navigationTitle("Signal map")
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Button("Add Energica starter map") {
+                        do { try signals.loadStarterMap(); importError = nil }
+                        catch { importError = "Couldn't load starter map: \(error.localizedDescription)" }
+                    }
+                    Button("Import signals.json…") { importing = true }
+                    ShareLink(item: SignalStore.fileURL) { Text("Export / share") }
+                } label: { Image(systemName: "square.and.arrow.up.on.square") }
+                Button { editing = SignalDef() } label: { Image(systemName: "plus") }
+            }
+            ToolbarItem(placement: .topBarLeading) { EditButton() }
+        }
+        .sheet(item: $editing) { SignalEditor(initial: $0) }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            do {
+                try signals.importMap(from: result.get())
+                importError = nil
+            } catch {
+                importError = "Import failed: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+struct LogsView: View {
+    @State private var logs: [URL] = []
+
+    var body: some View {
+        List {
+            ForEach(logs, id: \.self) { url in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(url.lastPathComponent).font(.callout.monospaced())
+                        Text(size(of: url)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                        .buttonStyle(.borderless)
+                }
+            }
+            .onDelete { idx in
+                for i in idx { try? FileManager.default.removeItem(at: logs[i]) }
+                logs = Recorder.allLogs()
+            }
+        }
+        .overlay {
+            if logs.isEmpty {
+                ContentUnavailableView("No logs", systemImage: "doc.text",
+                                       description: Text("Tap the record button in the Sniffer. Logs also appear in the Files app under energiCAN."))
+            }
+        }
+        .navigationTitle("Logs")
+        .onAppear { logs = Recorder.allLogs() }
+    }
+
+    private func size(of url: URL) -> String {
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}

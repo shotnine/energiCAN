@@ -1,0 +1,134 @@
+# energiCAN
+
+<img src="Support/AppIcon.png" width="120" align="right" alt="energiCAN icon">
+
+An unofficial iPhone dashboard and toolkit for **Energica** electric motorcycles. It reads the
+bike's CAN bus through a Bluetooth LE OBD dongle (built for the **Veepeak OBDCheck BLE+**, an
+ELM327-compatible adapter) and works fully offline.
+
+> [!WARNING]
+> **Use at your own risk.** energiCAN is unofficial and is not made, endorsed or supported by
+> Energica. It can send commands to your motorcycle that change charging, ride mode, regen and
+> the clock. These are based on community research, not official documentation, and may behave
+> differently on your bike. You are responsible for your bike, your safety and anyone around you.
+> The authors accept no liability for damage, injury or warranty issues, and Energica may not
+> support bikes that have been controlled by third-party tools. Don't operate the app while riding.
+>
+> Command features are off by default, ask for confirmation, and are logged.
+
+## Features
+
+**Ride screen** (swipe left for more pages; every page and indicator can be turned off)
+- Large speed, with power (kW, regen in green) and live consumption side by side
+- Ride mode and regen level, read live from the bike, and **switchable from the app** (opt-in)
+- Throttle % in a corner of your choice; turn signal and hazard arrows with a "signal still on?" nudge
+- GO / kickstand down / reverse / creep-forward indicators, each showing how fresh the reading is
+- Optional disc-lock reminder at every key-on
+- Range: the bike's estimate, or a conservative estimate based on your speed and recent riding
+- Cell spread, lowest/highest cell, battery and motor temperatures
+- **Trip page:** consumption graph, now/average consumption, torque, power, trip, since-charge and ride distances
+- **Tilt page:** roll and pitch from the bike's attitude sensor
+
+**Charge screen**
+- AC/DC session, cable lock status, power, current and pack voltage
+- **Charging controls** (opt-in): set AC or DC current, set the charge limit, stop charging
+- **Balance assist:** drop to a low current near the top so the pack can balance
+- **Charge planner:** "100 % in 12 hours" with an optional balancing hour; works out the current and the timeline
+
+**Also**
+- Sniffer with filters, byte-change highlighting, CSV recording and a signal editor
+- Signal map import/export (`signals.json`) with a starter map for Energica
+- Bike clock sync, ride history, read-only fault codes, AT terminal
+- km/mi and °C/°F (tap a reading to switch), first-launch unit choice
+- **Demo mode**: a simulated bike, so you can explore everything without a dongle
+
+## Install
+
+Download the latest `.ipa` from [Releases](../../releases) and sideload it (for example with
+[xtool](https://github.com/xtool-org/xtool), AltStore or Sideloadly). With a free Apple ID the app
+must be re-signed every 7 days.
+
+1. Plug the dongle into the bike's OBD port and turn the key on.
+2. Open energiCAN and tap **Connect** (don't pair the dongle in iOS Settings).
+3. The dashboard goes live automatically. No dongle yet? Try **Settings → Demo mode**.
+
+## Commands the app can send
+
+Everything else is listen-only (`ATCSM1` silent monitoring). Each write is confirmed in the app
+and logged to `Documents/charge-writes.log`.
+
+| Action | Frames (11-bit, 500 kbit/s) | Gate |
+|---|---|---|
+| AC current | `0x120 9A FF <A> 00…`, then `0x121 1A FF <A> 01 <ceiling> 00 00 00` | Charging controls, live AC session |
+| DC current | `0x120 98 FF <A> 00…`, then `0x121 18 FF <A> 01 <ceiling> 00 00 00` | Charging controls, live DC session |
+| Stop charging | `0x120 96 FF 01 00…`, then `0x121 16 FF 01 00…` (the dash's two-press stop) | Charging controls |
+| Charge limit | write `0x120 AC FF <pct>`; read `0x120 2C FF 00` → `0x121 2C FF <pct>` | Charging controls |
+| Ride mode | `0x120 81 FF <map>` (0 Urban, 1 Sport, 2 Eco, 3 Rain) | Mode controls; parked unless allowed |
+| Regen level | `0x120 82 FF <level>` (0 Off … 3 High) | Mode controls; parked unless allowed |
+| Clock | `0x120 94 FF` + 5 bit-packed bytes of UTC | Settings button |
+
+Mode changes are verified against the bike's own broadcast (`0x109`) afterwards.
+
+## Signals read (beyond the starter map)
+
+| What | Where |
+|---|---|
+| Ride mode / regen | `0x109` b6 / b7, bits 1–5 |
+| Throttle % | `0x109` b0–1, LE, ×0.1 |
+| Torque (delivered) | `0x02C` b2–3, LE signed, ×0.1 Nm |
+| VCU substate (reverse `0x34`, creep `0x35`, riding `0x2B`, parked `0x3E`) | `0x101` b0 |
+| Key on / Go / kickstand | `0x102` b1 bits 4 / 3 / 5 (1 = stand up) |
+| Turn signal lamps (L / R) | `0x102` b2 bits 2 / 3 |
+| Roll / pitch (0.1°, accelerometer only) | `0x102` b4–5 / b6–7, LE signed |
+| Charge session, cable present / locked | `0x610` b7, b0 bits 3 / 4 |
+
+## Starter signal map
+
+`Sources/MotoCAN/Resources/energica-starter-signals.json`: 34 signals on 16 CAN IDs (SOC/SOH,
+pack V/A, cells, temperatures, energy, range, consumption, speed, odometer and more). All start
+**unverified**; check each against your dash. Mostly confirmed on an Eva Ribelle; other models
+probably share most frames.
+
+Notes: pack current is sign-flipped so + means discharging; speed uses the ABS rear wheel
+(`0x0A0`). The bus carries ~1300 frames/s, more than BLE can, so the dashboard rotates small
+filter groups and revisits the important ones every second.
+
+### Mapping more signals
+
+1. Sniffer → set a filter (e.g. `200` mask `700`) → Monitor.
+2. Change one thing on the bike and watch which bytes light up.
+3. Tap the ID → `+` next to the byte(s) → set length, endianness, scale, role.
+4. Compare with the dash and mark it **Verified**. Export `signals.json` to share.
+
+## Building from source (Linux)
+
+Uses [xtool](https://github.com/xtool-org/xtool) and a Swift 6 toolchain (via swiftly). You need
+an Xcode `.xip` from Apple to build the iOS SDK (`xtool setup`).
+
+```sh
+./build.sh          # bumps the version, builds a release IPA → xtool/energiCAN-<version>.ipa
+./build.sh --same   # rebuild without bumping
+xtool dev           # build and install on a USB-connected iPhone
+```
+
+If xtool says the bundle ID is taken, change `bundleID` in `xtool.yml`.
+
+```
+Package.swift, xtool.yml, build.sh
+Support/            Info.plist, icon.svg → AppIcon.png
+Sources/MotoCAN/
+  BLE/              CoreBluetooth link, ELM327 driver (monitor, filters, transmit)
+  Model/            signals, charging, ride modes, trip, range, planner, demo bike, clock
+  Views/            SwiftUI screens
+```
+
+## Credits
+
+- CAN layouts and command frames come from the research published by
+  [cool-eva](https://github.com/danieltroger/cool-eva), plus the owner's own captures.
+  Only facts (IDs, byte positions, scales, frame formats) were used; no code was copied.
+- Built with [xtool](https://github.com/xtool-org/xtool).
+
+## License
+
+GPL-3.0. See [LICENSE](LICENSE).

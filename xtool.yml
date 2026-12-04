@@ -1,0 +1,6 @@
+version: 1
+# Must be unique per Apple ID. Change the last part if xtool reports a conflict.
+bundleID: com.motocan.dash.r7k2
+product: MotoCAN
+infoPath: Support/Info.plist
+iconPath: Support/AppIcon.png

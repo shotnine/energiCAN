@@ -1,0 +1,1252 @@
+import SwiftUI
+
+// MARK: - Dashboard shell
+
+struct DashboardView: View {
+    enum Mode: Hashable { case ride, charge }
+
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var transport: BLETransport
+    @EnvironmentObject var elm: ELM327
+    @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var charging: ChargeController
+    @State private var mode: Mode = .ride
+    @State private var userPickedMode = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 22) {
+                    if signals.signals.isEmpty {
+                        EmptyMapCard()
+                    } else {
+                        Picker("View", selection: Binding(
+                            get: { mode },
+                            set: { mode = $0; userPickedMode = true }
+                        )) {
+                            Text("Ride").tag(Mode.ride)
+                            Text("Charge").tag(Mode.charge)
+                        }
+                        .pickerStyle(.segmented)
+
+                        streamControl
+                        if mode == .ride { RideDash() } else { ChargeDash() }
+
+                        NavigationLink {
+                            AllSignalsView()
+                        } label: {
+                            Label("All signals", systemImage: "square.grid.2x2")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if let error {
+                        Text(error).font(.footnote).foregroundStyle(.orange)
+                    }
+                }
+                .padding()
+            }
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle(mode == .ride ? "Ride" : "Charge")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { ConnectionButton() } }
+            .onChange(of: charging.state.session) { _, s in
+                // Follow the bike: plugged in → Charge view, unless the rider picked one.
+                guard !userPickedMode else { return }
+                mode = (s == .ac || s == .dc) ? .charge : .ride
+            }
+        }
+    }
+
+    private var streamControl: some View {
+        HStack {
+            if let demo = model.demo {
+                Label("Demo · \(demo.label)", systemImage: "play.rectangle")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.yellow)
+                Spacer()
+                Menu("Switch") {
+                    ForEach(DemoBus.Scenario.allCases) { sc in
+                        Button(sc.label) { Task { await model.startDemo(sc) } }
+                    }
+                }
+                Button("End demo") { model.stopDemo() }
+                    .buttonStyle(.bordered)
+            } else if model.dashboardStreaming {
+                LiveIndicator()
+                Spacer()
+                Button("Stop") { Task { await model.stopStreaming() } }
+                    .buttonStyle(.bordered)
+            } else {
+                Text(transport.isReady ? "Dongle connected" : "Dongle not connected")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                Button("Go live") {
+                    Task {
+                        do { try await model.startDashboardStream(); error = nil }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!transport.isReady || elm.mode == .busy)
+                if !transport.isReady {
+                    Menu("Demo") {
+                        ForEach(DemoBus.Scenario.allCases) { sc in
+                            Button(sc.label) { Task { await model.startDemo(sc) } }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+}
+
+/// "● Live · 312 fps": a steady pulse that doesn't flicker when the adapter switches filters.
+private struct LiveIndicator: View {
+    @EnvironmentObject var frames: FrameStore
+    @State private var pulse = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(Color.green).frame(width: 8, height: 8)
+                .opacity(pulse ? 1 : 0.35)
+                .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
+            Text("Live").font(.footnote.weight(.semibold)).foregroundStyle(.green)
+            Text(String(format: "%.0f fps", frames.framesPerSecond))
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .onAppear { pulse = true }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Live data")
+    }
+}
+
+// MARK: - Shared building blocks
+
+private enum Palette {
+    static let drive = Color.green
+    static let regen = Color.cyan
+    static let low = Color.cyan
+    static let high = Color.orange
+    static let hot = Color.red
+    static let dim = Color.white.opacity(0.45)
+}
+
+/// A large number with its unit tucked beside the baseline.
+private struct Readout: View {
+    let value: String
+    let unit: String
+    var size: CGFloat = 64
+    var color: Color = .white
+
+    var body: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 6) {
+            Text(value)
+                .font(.system(size: size, weight: .heavy, design: .rounded).monospacedDigit())
+                .foregroundStyle(color)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+            Text(unit)
+                .font(.system(size: max(14, size * 0.28), weight: .semibold, design: .rounded))
+                .foregroundStyle(Palette.dim)
+        }
+    }
+}
+
+private struct Stat: View {
+    let title: String
+    let value: String
+    var color: Color = .white
+    /// Tapping runs this (used to flip units).
+    var onTap: (() -> Void)? = nil
+
+    var body: some View {
+        if let onTap {
+            content.contentShape(Rectangle()).onTapGesture(perform: onTap)
+                .accessibilityAddTraits(.isButton).accessibilityHint("Switches units")
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Text(title).font(.caption).foregroundStyle(Palette.dim)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Horizontal battery with the percentage inside.
+private struct BatteryBar: View {
+    let soc: Double?
+
+    var body: some View {
+        let f = min(max((soc ?? 0) / 100, 0), 1)
+        let fill: Color = (soc ?? 100) < 15 ? .red : (soc ?? 100) < 30 ? .orange : Palette.drive
+        HStack(spacing: 4) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.3), lineWidth: 3)
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(fill.gradient)
+                        .frame(width: max(0, (geo.size.width - 12) * f))
+                        .padding(6)
+                        .animation(.easeOut(duration: 0.4), value: f)
+                    Text(soc.map { String(format: "%.0f%%", $0) } ?? "–")
+                        .font(.system(size: 40, weight: .heavy, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.5), radius: 3)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.3)).frame(width: 8, height: 30)
+        }
+        .frame(height: 80)
+        .accessibilityElement()
+        .accessibilityLabel("Battery \(soc.map { String(format: "%.0f percent", $0) } ?? "unknown")")
+    }
+}
+
+/// Power from regen (left, cyan) to drive (right, green), centred on zero.
+private struct PowerBar: View {
+    let kw: Double?
+    var maxDrive: Double = 110
+    var maxRegen: Double = 40
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let zero = w * maxRegen / (maxDrive + maxRegen)
+            let p = kw ?? 0
+            let len = p >= 0 ? (w - zero) * min(p / maxDrive, 1) : zero * min(-p / maxRegen, 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.1))
+                Rectangle()
+                    .fill(p >= 0 ? Palette.drive : Palette.regen)
+                    .frame(width: len)
+                    .offset(x: p >= 0 ? zero : zero - len)
+                    .animation(.easeOut(duration: 0.2), value: p)
+                Rectangle().fill(Color.white.opacity(0.6)).frame(width: 2).offset(x: zero - 1)
+            }
+            .clipShape(Capsule())
+        }
+        .frame(height: 10)
+    }
+}
+
+/// Cell balance: the spread, which cells are lowest/highest, and pack temperatures.
+private struct CellPanel: View {
+    @AppStorage("useFahrenheit") private var useFahrenheit = false
+    @EnvironmentObject var signals: SignalStore
+
+    var body: some View {
+        let lo = signals.value(for: .cellMin)
+        let hi = signals.value(for: .cellMax)
+        let spread: Double? = (lo != nil && hi != nil) ? (hi! - lo!) * 1000 : nil
+        VStack(spacing: 14) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(spacing: 0) {
+                    Readout(value: spread.map { String(format: "%.0f", $0) } ?? "–", unit: "mV", size: 52,
+                            color: spreadColor(spread))
+                    Text("cell spread").font(.caption).foregroundStyle(Palette.dim)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    cellLine("Low", index: signals.value(for: .cellMinIndex), volts: lo, color: Palette.low)
+                    cellLine("High", index: signals.value(for: .cellMaxIndex), volts: hi, color: Palette.high)
+                    if let avg = signals.value(for: .cellAvg) {
+                        Text(String(format: "Avg %.3f V", avg))
+                            .font(.footnote.monospacedDigit()).foregroundStyle(Palette.dim)
+                    }
+                }
+            }
+            HStack {
+                Stat(title: "Battery low", value: temp(signals.value(for: .batteryTempLow)), color: Palette.low,
+                     onTap: { useFahrenheit.toggle() })
+                Stat(title: "Battery high", value: temp(signals.value(for: .batteryTemp)), color: Palette.high,
+                     onTap: { useFahrenheit.toggle() })
+                Stat(title: "Motor", value: temp(signals.value(for: .motorTemp)), onTap: { useFahrenheit.toggle() })
+            }
+        }
+        .padding()
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func cellLine(_ title: String, index: Double?, volts: Double?, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.caption).foregroundStyle(Palette.dim).frame(width: 32, alignment: .leading)
+            Text(index.map { String(format: "#%.0f", $0) } ?? "#–")
+                .font(.callout.monospacedDigit()).foregroundStyle(Palette.dim)
+            Text(volts.map { String(format: "%.3f V", $0) } ?? "–")
+                .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(color)
+        }
+    }
+
+    private func spreadColor(_ mv: Double?) -> Color {
+        guard let mv else { return .white }
+        return mv < 20 ? Palette.drive : mv < 50 ? .yellow : Palette.high
+    }
+
+    private func temp(_ c: Double?) -> String {
+        c.map { Units.temperature($0, fahrenheit: useFahrenheit) } ?? "–"
+    }
+}
+
+private struct RangeRow: View {
+    @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var model: AppModel
+    @AppStorage("useMiles") private var useMiles = false
+    @AppStorage("range.conservative") private var conservative = false
+    @AppStorage("range.basis") private var basis = "recent"
+    @AppStorage("range.speedKmh") private var fixedKmh = 110.0
+    @AppStorage("range.reserve") private var reserve = 10.0
+
+    var body: some View {
+        HStack {
+            if conservative {
+                Stat(title: "Range (safe)", value: conservativeKm.map(km) ?? "–", onTap: { useMiles.toggle() })
+            } else {
+                Stat(title: "Range", value: signals.value(for: .range).map(km) ?? "–", onTap: { useMiles.toggle() })
+            }
+            Stat(title: "Consumption", value: consumption, color: Palette.regen)
+            Stat(title: "Odometer", value: signals.value(for: .odometer).map {
+                useMiles ? String(format: "%.0f mi", $0 / 1.609344) : String(format: "%.0f km", $0)
+            } ?? "–", onTap: { useMiles.toggle() })
+        }
+    }
+
+    private func km(_ v: Double) -> String {
+        useMiles ? String(format: "%.0f mi", v / 1.609344) : String(format: "%.0f km", v)
+    }
+
+    private var conservativeKm: Double? {
+        guard let e = model.remainingKWh else { return nil }
+        let speed = basis == "fixed" ? fixedKmh : (model.recent.avgMovingSpeedKmh ?? fixedKmh)
+        return RangeEstimator.estimate(.init(energyKWh: e, speedKmh: speed,
+                                             measuredWhPerKm: model.recent.whPerKm,
+                                             reservePct: reserve))?.km
+    }
+
+    private var consumption: String {
+        // The bike saturates this (~65) when stopped or coasting; hide that.
+        guard let c = signals.value(for: .consumption), c > 0, c < 60 else { return "–" }
+        return useMiles ? String(format: "%.0f Wh/mi", c * 10 * 1.609344) : String(format: "%.1f kWh/100", c)
+    }
+}
+
+// MARK: - Ride view
+
+private struct RideDash: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var rides: RideTracker
+    @AppStorage("useMiles") private var useMiles = false
+    @AppStorage("ride.showStand") private var showStand = true
+    @AppStorage("ride.showParkAssist") private var showParkAssist = true
+    @AppStorage("ride.showAge") private var showAge = true
+    @AppStorage("ride.showGo") private var showGo = true
+    @AppStorage("ride.lockReminder") private var lockReminder = false
+    @AppStorage("ride.regenGreen") private var regenGreen = true
+    @AppStorage("ride.drawWarm") private var drawWarm = true
+    @AppStorage("ride.tripPage") private var tripPage = true
+    @AppStorage("ride.tiltPage") private var tiltPage = true
+    @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
+    @AppStorage("ride.showBlinkers") private var showBlinkers = true
+    @State private var page = 0
+
+    private var pages: [String] {
+        ["speed"] + (tripPage ? ["trip"] : []) + (tiltPage ? ["tilt"] : [])
+    }
+
+    var body: some View {
+        let list = pages
+        let current = list[min(page, list.count - 1)]
+        VStack(spacing: 10) {
+            if list.count > 1 {
+                HStack(spacing: 8) {
+                    ForEach(list.indices, id: \.self) { i in
+                        Capsule().fill(i == min(page, list.count - 1) ? Color.white : Palette.dim.opacity(0.5))
+                            .frame(width: i == min(page, list.count - 1) ? 22 : 8, height: 8)
+                            .onTapGesture { withAnimation { page = i } }
+                    }
+                }
+                .accessibilityElement().accessibilityLabel("Page \(min(page, list.count - 1) + 1) of \(list.count)")
+            }
+            Group {
+                switch current {
+                case "trip": TripPage().transition(.push(from: .trailing))
+                case "tilt": TiltPage().transition(.push(from: .trailing))
+                default: speedPage
+                }
+            }
+            .id(current)
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 30).onEnded { v in
+                let dx = v.translation.width, dy = v.translation.height
+                guard abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    let p = min(page, list.count - 1)
+                    page = dx < 0 ? min(p + 1, list.count - 1) : max(p - 1, 0)
+                }
+            }
+        )
+    }
+
+    private var speedPage: some View {
+        let power = model.currentPowerKW
+        return VStack(spacing: 22) {
+            VStack(spacing: 0) {
+                ModeStrip()
+                if showParkAssist && model.parkAssist != .off {
+                    let rev = model.parkAssist == .reverse
+                    indicator(rev ? "REVERSE" : "CREEP FORWARD",
+                              icon: rev ? "arrow.uturn.backward.circle.fill" : "tortoise.fill",
+                              color: rev ? .orange : .yellow, since: model.substateTime)
+                        .accessibilityLabel(rev ? "Reverse mode" : "Creep forward mode")
+                }
+                if showGo && model.inGo && model.parkAssist == .off && !model.standDown {
+                    indicator("GO", icon: "checkmark.circle.fill", color: .green, since: model.standTime)
+                        .accessibilityLabel("Bike is in Go mode")
+                }
+                if showStand && model.standDown {
+                    indicator("KICKSTAND DOWN", icon: "exclamationmark.triangle.fill",
+                              color: .orange, since: model.standTime)
+                }
+                if lockReminder && model.needsLockCheck {
+                    Button {
+                        withAnimation { model.needsLockCheck = false }
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: "lock.trianglebadge.exclamationmark")
+                                .font(.system(size: 64, weight: .bold))
+                                .symbolRenderingMode(.multicolor)
+                            Text("Disc lock removed?").font(.title2.weight(.heavy))
+                            Text("Tap to confirm").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .foregroundStyle(.yellow)
+                        .frame(maxWidth: .infinity, minHeight: 150)
+                        .background(Color.yellow.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+                        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.yellow.opacity(0.5), lineWidth: 2))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 6)
+                    .accessibilityLabel("Disc lock removed? Tap to confirm")
+                } else {
+                    Readout(value: speedText, unit: useMiles ? "mph" : "km/h", size: 150)
+                        .frame(maxWidth: .infinity)
+                        .overlay {
+                            if showBlinkers { BlinkerArrows() }
+                        }
+                        .overlay(alignment: cornerAlignment) {
+                            if throttleCorner != "off" {
+                                VStack(spacing: 0) {
+                                    Text(model.throttlePct.map { String(format: "%.0f%%", $0) } ?? "–")
+                                        .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+                                    Text("throttle").font(.caption2).foregroundStyle(Palette.dim)
+                                }
+                                .padding(6)
+                                .accessibilityLabel("Throttle \(Int(model.throttlePct ?? 0)) percent")
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { useMiles.toggle() }
+                        .accessibilityAddTraits(.isButton).accessibilityHint("Switches between km/h and mph")
+                }
+                HStack(alignment: .lastTextBaseline, spacing: 0) {
+                    powerReadout(power: power).frame(maxWidth: .infinity)
+                    consumptionReadout(power: power).frame(maxWidth: .infinity)
+                }
+                .padding(.vertical, 4)
+                PowerBar(kw: power).padding(.horizontal, 8).padding(.top, 4)
+                HStack {
+                    Stat(title: "Peak", value: String(format: "%.0f kW", model.peakPowerKW), color: Palette.high)
+                    Stat(title: "Peak regen", value: String(format: "%.0f kW", model.peakRegenKW), color: Palette.regen)
+                    Button { model.resetPeaks() } label: {
+                        Image(systemName: "arrow.counterclockwise").foregroundStyle(Palette.dim)
+                    }
+                    .accessibilityLabel("Reset peaks")
+                }
+                .padding(.top, 10)
+            }
+            RangeRow()
+            BatteryBar(soc: signals.value(for: .soc))
+            CellPanel()
+        }
+    }
+
+    private func powerReadout(power: Double?) -> some View {
+        Readout(value: power.map { String(format: "%.0f", abs($0)) } ?? "–",
+                unit: (power ?? 0) < -0.5 ? "kW regen" : "kW",
+                size: 44,
+                color: colour(forDraw: power))
+    }
+
+    private func consumptionReadout(power: Double?) -> some View {
+        let wh = instantWhPerKm(power: power)
+        return Readout(value: wh.map { String(format: "%.0f", abs(useMiles ? $0 * 1.609344 : $0)) } ?? "–",
+                       unit: useMiles ? "Wh/mi" : "Wh/km",
+                       size: 44,
+                       color: colour(forDraw: wh.map { $0 / 150 * 50 }))  // 150 Wh/km counts as "hot"
+    }
+
+    /// A status pill, with an optional "(2 s)" showing how fresh the reading is.
+    private func indicator(_ text: String, icon: String, color: Color, since: TimeInterval) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(text)
+            if showAge {
+                let age = max(0, Date().timeIntervalSince1970 - since)
+                Text(age < 60 ? "(\(Int(age)) s)" : "(\(Int(age / 60)) min)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .opacity(0.7)
+            }
+        }
+        .font(.subheadline.weight(.heavy))
+        .foregroundStyle(.black)
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background(color, in: Capsule())
+        .padding(.top, 6)
+    }
+
+    /// Wh per km right now, from power and speed; negative while regenerating.
+    private func instantWhPerKm(power: Double?) -> Double? {
+        guard let p = power, let v = model.currentSpeedKmh, v > 5 else { return nil }
+        return p * 1000 / v
+    }
+
+    /// Regen green, draw orange (red when hard), each optional. Input is kW-equivalent.
+    private func colour(forDraw kw: Double?) -> Color {
+        guard let kw else { return .white }
+        if kw < -0.5 { return regenGreen ? Palette.drive : .white }
+        if kw > 0.5 && drawWarm { return kw >= 50 ? Palette.hot : Palette.high }
+        return .white
+    }
+
+    private var cornerAlignment: Alignment {
+        switch throttleCorner {
+        case "topLeading": .topLeading
+        case "bottomLeading": .bottomLeading
+        case "bottomTrailing": .bottomTrailing
+        default: .topTrailing
+        }
+    }
+
+    private var speedText: String {
+        guard let kmh = model.currentSpeedKmh else { return "–" }
+        return String(format: "%.0f", useMiles ? kmh / 1.609344 : kmh)
+    }
+}
+
+/// Turn-signal arrows either side of the speed, flashing like the dash's.
+/// They turn orange and grow after 20 s riding with a signal on, in case it was forgotten.
+private struct BlinkerArrows: View {
+    @EnvironmentObject var model: AppModel
+    @State private var lit = true
+
+    var body: some View {
+        let b = model.blinker
+        let forgotten = b != .hazard && model.blinkerOnFor > 20 && (model.currentSpeedKmh ?? 0) > 15
+        let color: Color = b == .hazard || forgotten ? .orange : .green
+        HStack {
+            arrow("arrowtriangle.left.fill", on: b == .left || b == .hazard, color: color, big: forgotten)
+            Spacer()
+            arrow("arrowtriangle.right.fill", on: b == .right || b == .hazard, color: color, big: forgotten)
+        }
+        .padding(.horizontal, 2)
+        .onReceive(Timer.publish(every: 0.4, on: .main, in: .common).autoconnect()) { _ in lit.toggle() }
+        .accessibilityElement()
+        .accessibilityLabel(b == .hazard ? "Hazard lights on" : b == .left ? "Left signal on" : b == .right ? "Right signal on" : "")
+        .accessibilityHidden(b == .off)
+    }
+
+    private func arrow(_ name: String, on: Bool, color: Color, big: Bool) -> some View {
+        Image(systemName: name)
+            .font(.system(size: big ? 44 : 32, weight: .bold))
+            .foregroundStyle(color)
+            .opacity(on ? (lit ? 1 : 0.15) : 0)
+    }
+}
+
+/// The dash's trip page, rebuilt from the bus: consumption graph, now/average, torque,
+/// power, and the app's own trip counters.
+private struct TripPage: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var signals: SignalStore
+    @AppStorage("useMiles") private var useMiles = false
+    @State private var confirmReset = false
+
+    var body: some View {
+        let odo = signals.value(for: .odometer)
+        let t = model.trip
+        VStack(spacing: 18) {
+            HStack {
+                Text(Date.now.formatted(date: .omitted, time: .shortened))
+                    .font(.system(.title2, design: .rounded).weight(.bold).monospacedDigit())
+                Spacer()
+                Text(signals.value(for: .soc).map { String(format: "%.0f %%", $0) } ?? "–")
+                    .font(.system(.title2, design: .rounded).weight(.bold).monospacedDigit())
+                    .foregroundStyle(Palette.drive)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(consUnit).font(.caption).foregroundStyle(Palette.dim)
+                ConsumptionGraph(points: t.graph.map { useMiles ? $0 * 1.609344 : $0 })
+                    .frame(height: 90)
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+
+            HStack {
+                Stat(title: "Now", value: cons(instant))
+                Stat(title: "Average", value: cons(t.avgKWhPer100(odo)), color: Palette.drive)
+            }
+            HStack {
+                Stat(title: "Torque", value: torque, onTap: { useMiles.toggle() })
+                Stat(title: "Power", value: model.currentPowerKW.map { String(format: "%.0f kW", $0) } ?? "–")
+                Stat(title: "Throttle", value: model.throttlePct.map { String(format: "%.0f %%", $0) } ?? "–")
+            }
+            HStack {
+                Stat(title: "Since charge", value: dist(t.sinceCharge(odo)), onTap: { useMiles.toggle() })
+                Stat(title: "This ride", value: dist(t.thisRide(odo)), onTap: { useMiles.toggle() })
+                Stat(title: "Last ride", value: dist(t.lastRideKm), onTap: { useMiles.toggle() })
+            }
+            HStack {
+                Stat(title: "Trip  ↺", value: dist(t.trip(odo), decimals: 1))
+                    .onLongPressGesture { confirmReset = true }
+                    .accessibilityHint("Long-press to reset")
+                Stat(title: "Odometer", value: dist(odo), onTap: { useMiles.toggle() })
+            }
+            Text("Long-press Trip to reset it. These are the app's own counters, kept from the odometer, so they only count while the app is connected.")
+                .font(.caption2).foregroundStyle(Palette.dim).multilineTextAlignment(.center)
+        }
+        .padding()
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18))
+        .confirmationDialog("Reset trip?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Reset trip", role: .destructive) { model.resetTrip() }
+        }
+    }
+
+    private var instant: Double? {
+        guard let p = model.currentPowerKW, let v = model.currentSpeedKmh, v > 5 else { return nil }
+        return p * 1000 / v / 10   // kWh/100 km
+    }
+
+    private var consUnit: String { useMiles ? "kWh/100 mi" : "kWh/100 km" }
+
+    private func cons(_ v: Double?) -> String {
+        guard let v else { return "–" }
+        return String(format: "%.1f", useMiles ? v * 1.609344 : v) + (useMiles ? " /100mi" : " /100km")
+    }
+
+    private var torque: String {
+        guard let nm = model.torqueNm else { return "–" }
+        return useMiles ? String(format: "%.0f lb·ft", nm * 0.737562) : String(format: "%.0f Nm", nm)
+    }
+
+    private func dist(_ km: Double?, decimals: Int = 0) -> String {
+        guard let km else { return "–" }
+        let v = useMiles ? km / 1.609344 : km
+        return String(format: "%.\(decimals)f ", v) + (useMiles ? "mi" : "km")
+    }
+}
+
+/// Consumption per stretch of road, newest on the right, like the dash's graph.
+private struct ConsumptionGraph: View {
+    let points: [Double]
+
+    var body: some View {
+        GeometryReader { g in
+            let top = max(10, (points.max() ?? 10) * 1.1)
+            let bottom = min(0, points.min() ?? 0)
+            let span = top - bottom
+            let step = g.size.width / CGFloat(max(points.count - 1, 1))
+            let y: (Double) -> CGFloat = { g.size.height * CGFloat(1 - ($0 - bottom) / span) }
+            ZStack(alignment: .topLeading) {
+                if bottom < 0 {
+                    Path { p in p.move(to: CGPoint(x: 0, y: y(0))); p.addLine(to: CGPoint(x: g.size.width, y: y(0))) }
+                        .stroke(Palette.dim.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                }
+                if points.count > 1 {
+                    Path { p in
+                        for (i, v) in points.enumerated() {
+                            let pt = CGPoint(x: CGFloat(i) * step, y: y(v))
+                            i == 0 ? p.move(to: pt) : p.addLine(to: pt)
+                        }
+                    }
+                    .stroke(Palette.drive, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                } else {
+                    Text("Builds up as you ride").font(.caption).foregroundStyle(Palette.dim)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+}
+
+/// Roll and pitch from the bike's accelerometer.
+private struct TiltPage: View {
+    @EnvironmentObject var model: AppModel
+    @State private var maxLeft = 0.0
+    @State private var maxRight = 0.0
+
+    var body: some View {
+        let roll = model.rollDeg, pitch = model.pitchDeg
+        VStack(spacing: 22) {
+            HStack(spacing: 16) {
+                gauge(title: "Roll", value: roll, label: roll.map { $0 < -0.5 ? "left" : $0 > 0.5 ? "right" : "level" }) {
+                    // Bike seen from behind.
+                    RoundedRectangle(cornerRadius: 10).fill(Palette.drive)
+                        .frame(width: 22, height: 96)
+                        .overlay(Circle().fill(.black).frame(width: 12).offset(y: -30))
+                        .rotationEffect(.degrees(roll ?? 0))
+                }
+                gauge(title: "Pitch", value: pitch, label: pitch.map { $0 > 0.5 ? "nose down" : $0 < -0.5 ? "nose up" : "level" }) {
+                    // Bike seen from the side.
+                    HStack(spacing: 40) {
+                        Circle().stroke(Palette.high, lineWidth: 5).frame(width: 30)
+                        Circle().stroke(Palette.high, lineWidth: 5).frame(width: 30)
+                    }
+                    .overlay(Capsule().fill(Palette.high).frame(width: 84, height: 8).offset(y: -14))
+                    .rotationEffect(.degrees(pitch ?? 0))
+                }
+            }
+            HStack {
+                Stat(title: "Max left", value: String(format: "%.0f°", maxLeft), color: Palette.low)
+                Stat(title: "Max right", value: String(format: "%.0f°", maxRight), color: Palette.low)
+                Button { maxLeft = 0; maxRight = 0 } label: {
+                    Image(systemName: "arrow.counterclockwise").foregroundStyle(Palette.dim)
+                }
+                .accessibilityLabel("Reset maximums")
+            }
+            Text("From the bike's accelerometer, not a gyroscope: good for slopes, the side stand and braking or acceleration (pitch), but in a steady corner roll reads close to level because the bike leans into the turn.")
+                .font(.caption2).foregroundStyle(Palette.dim).multilineTextAlignment(.center)
+        }
+        .padding()
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18))
+        .onChange(of: roll ?? 0) { _, r in
+            if -r > maxLeft { maxLeft = -r }
+            if r > maxRight { maxRight = r }
+        }
+    }
+
+    private func gauge<Art: View>(title: String, value: Double?, label: String?, @ViewBuilder art: () -> Art) -> some View {
+        VStack(spacing: 10) {
+            Text(title).font(.headline).foregroundStyle(Palette.dim)
+            art().frame(height: 120).animation(.easeOut(duration: 0.15), value: value)
+            Readout(value: value.map { String(format: "%.1f", abs($0)) } ?? "–", unit: "°", size: 48)
+            Text(label ?? " ").font(.caption).foregroundStyle(Palette.dim)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// Ride mode and regen chips from the bike's own broadcast; menus when mode controls are on.
+private struct ModeStrip: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var modes: ModeController
+
+    var body: some View {
+        let m = model.rideModes
+        let stale = Date().timeIntervalSince1970 - m.time > 20
+        VStack(spacing: 6) {
+            HStack(spacing: 10) {
+                if modes.available {
+                    Menu {
+                        ForEach(RideModes.rideOrder, id: \.self) { i in
+                            Button { Task { await modes.setRide(i) } } label: {
+                                Label(RideModes(rideMap: i).rideName ?? "",
+                                      systemImage: m.rideMap == i ? "checkmark" : RideModes.rideIcon(i))
+                            }
+                        }
+                    } label: { rideChip(m) }
+                    Menu {
+                        ForEach(0..<4) { i in
+                            Button { Task { await modes.setRegen(i) } } label: {
+                                let n = RideModes(regenMap: i).regenName ?? ""
+                                if m.regenMap == i { Label(n, systemImage: "checkmark") } else { Text(n) }
+                            }
+                        }
+                    } label: { regenChip(m) }
+                } else {
+                    rideChip(m)
+                    regenChip(m)
+                }
+            }
+            .opacity(stale ? 0.4 : 1)
+            .disabled(modes.working)
+            .overlay(alignment: .trailing) {
+                if m.changing || modes.working { ProgressView().offset(x: 24) }
+            }
+            if let s = modes.status {
+                Text(s).font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).padding(.horizontal)
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func rideChip(_ m: RideModes) -> some View {
+        chip(icon: RideModes.rideIcon(m.rideMap), text: m.rideName?.uppercased() ?? "MODE –",
+             color: rideColor(m.rideMap), menu: modes.available)
+    }
+
+    private func regenChip(_ m: RideModes) -> some View {
+        chip(icon: "arrow.triangle.2.circlepath", text: "REGEN " + (m.regenName?.uppercased() ?? "–"),
+             color: regenColor(m.regenMap), menu: modes.available)
+    }
+
+    private func chip(icon: String, text: String, color: Color, menu: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.title3.weight(.semibold))
+            Text(text).font(.headline.weight(.heavy)).lineLimit(1).minimumScaleFactor(0.7)
+            if menu { Image(systemName: "chevron.down").font(.caption.weight(.bold)) }
+        }
+        .foregroundStyle(color)
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .padding(.horizontal, 10)
+        .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(color.opacity(0.35), lineWidth: 1))
+        .contentShape(Rectangle())
+    }
+
+    private func rideColor(_ m: Int?) -> Color {
+        switch m {
+        case 2: Color.green                    // Eco
+        case 0: Color(white: 0.7)              // Urban
+        case 3: Color(red: 0.3, green: 0.6, blue: 1.0)  // Rain
+        case 1: Color.red                      // Sport
+        default: Palette.dim
+        }
+    }
+
+    private func regenColor(_ m: Int?) -> Color {
+        guard let m, m > 0 else { return Palette.dim }
+        return Palette.drive
+    }
+}
+
+// MARK: - Charge view
+
+private struct ChargeDash: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var charging: ChargeController
+
+    var body: some View {
+        let s = charging.state
+        let power = model.currentPowerKW.map { abs($0) }
+        VStack(spacing: 22) {
+            BatteryBar(soc: signals.value(for: .soc))
+            VStack(spacing: 10) {
+                HStack {
+                    Image(systemName: s.session == .none || s.session == .unknown ? "powerplug" : "bolt.fill")
+                        .foregroundStyle(s.session == .ac || s.session == .dc ? Palette.drive : Palette.dim)
+                    Text(s.session.label).font(.headline)
+                    Spacer()
+                }
+                if let present = s.inletPresent {
+                    HStack(spacing: 6) {
+                        Image(systemName: !present ? "cable.connector.slash" : s.inletLocked == true ? "lock.fill" : "lock.open.fill")
+                        Text(!present ? "No cable detected" : s.inletLocked == true ? "Cable locked" : "Cable unlocked: OK to unplug")
+                        Spacer()
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(present && s.inletLocked != true ? Palette.drive : Palette.dim)
+                }
+                HStack {
+                    Stat(title: "Power", value: power.map { String(format: "%.1f kW", $0) } ?? "–", color: Palette.drive)
+                    Stat(title: "Current", value: signals.value(for: .packCurrent).map { String(format: "%.1f A", abs($0)) } ?? "–")
+                    Stat(title: "Pack", value: signals.value(for: .packVoltage).map { String(format: "%.0f V", $0) } ?? "–")
+                }
+            }
+            .padding()
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+
+            PlannerCard()
+            if charging.controlsAvailable {
+                ChargeControls()
+                BalanceAssistCard()
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Charging controls are off", systemImage: "lock").font(.headline)
+                    Text("Turn them on in Settings to set the AC/DC charge current, the charge limit, and stop a charge from here.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+            }
+            CellPanel()
+            RangeRow()
+        }
+    }
+}
+
+/// AC / DC current, charge limit, and stop. Every send asks for confirmation.
+private struct ChargeControls: View {
+    @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var charging: ChargeController
+    @EnvironmentObject var transport: BLETransport
+
+    @State private var ac = 10
+    @State private var dc = 40
+    @State private var soc = 80
+    @State private var edited: Set<String> = []
+    @State private var pending: Pending?
+    @State private var stopArmed = false
+
+    enum Pending: Identifiable {
+        case ac(Int), dc(Int), soc(Int), stop
+        var id: String {
+            switch self {
+            case .ac(let a): "ac\(a)"
+            case .dc(let a): "dc\(a)"
+            case .soc(let p): "soc\(p)"
+            case .stop: "stop"
+            }
+        }
+        var title: String {
+            switch self {
+            case .ac(let a): "Set AC charge current to \(a) A?"
+            case .dc(let a): "Set DC charge current to \(a) A?"
+            case .soc(let p): "Set the charge limit to \(p) %?"
+            case .stop: "Stop charging now?"
+            }
+        }
+    }
+
+    var body: some View {
+        let s = charging.state
+        VStack(spacing: 16) {
+            HStack(spacing: 12) {
+                currentControl(
+                    title: "AC", value: $ac, key: "ac", step: 1,
+                    range: 1...charging.acCeiling,
+                    active: s.session == .ac,
+                    detail: acDetail(s)
+                ) { pending = .ac(ac) }
+                currentControl(
+                    title: "DC", value: $dc, key: "dc", step: 5,
+                    range: 5...max(5, charging.dcCeiling ?? 75),
+                    active: s.session == .dc && charging.dcCeiling != nil,
+                    detail: dcDetail(s)
+                ) { pending = .dc(dc) }
+            }
+
+            Divider().overlay(Color.white.opacity(0.15))
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Charge limit").font(.subheadline.weight(.semibold))
+                    Text(s.socLimitPct.map { "Bike: \($0) %" } ?? "Bike: tap Read")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                stepper(value: $soc, key: "soc", step: 5, range: 50...100, suffix: "%")
+            }
+            HStack {
+                Button("Read") { Task { await charging.readSocLimit() } }
+                    .buttonStyle(.bordered)
+                Spacer()
+                Button("Apply limit") { pending = .soc(soc) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSetSocLimit || s.socLimitPct == soc)
+            }
+            .disabled(charging.busy || !linkUp)
+
+            Button(role: .destructive) {
+                if stopArmed {
+                    pending = .stop
+                    stopArmed = false
+                } else {
+                    stopArmed = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        stopArmed = false
+                    }
+                }
+            } label: {
+                Label(stopArmed ? "Tap again to stop" : "Stop charging", systemImage: "stop.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .disabled(!(s.session == .ac || s.session == .dc) || charging.busy || !linkUp)
+
+            if charging.busy { ProgressView() }
+            if let status = charging.status {
+                Text(status).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding()
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+        .confirmationDialog(pending?.title ?? "", isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }
+        ), titleVisibility: .visible, presenting: pending) { action in
+            Button(action.isStop ? "Stop charging" : "Send to bike", role: action.isStop ? .destructive : nil) {
+                Task { await perform(action) }
+            }
+        } message: { action in
+            Text(action.isStop
+                 ? "Sends the same stop the bike's dash sends. Turn the key on first so the bike stays awake to release the cable, and check that it shows \"Cable unlocked\" before unplugging."
+                 : "This sends a command to the bike over the OBD port.")
+        }
+        .onAppear(perform: syncDrafts)
+        .onChange(of: charging.state) { _, _ in syncDrafts() }
+    }
+
+    private var linkUp: Bool { transport.isReady || charging.demoMode }
+
+    private var canSetSocLimit: Bool {
+        let parked = signals.value(for: .speed).map { $0 < 1 } ?? false
+        return parked || charging.state.session == .ac || charging.state.session == .dc
+    }
+
+    private func perform(_ action: Pending) async {
+        switch action {
+        case .ac(let a): await charging.setCurrent(dc: false, amps: a); edited.remove("ac")
+        case .dc(let a): await charging.setCurrent(dc: true, amps: a); edited.remove("dc")
+        case .soc(let p):
+            let parked = signals.value(for: .speed).map { $0 < 1 } ?? false
+            await charging.setSocLimit(p, stationary: parked)
+            edited.remove("soc")
+        case .stop: await charging.stopCharging()
+        }
+    }
+
+    /// Show the bike's current values until the rider starts editing.
+    private func syncDrafts() {
+        let s = charging.state
+        if !edited.contains("ac"), let v = s.acSelectedA ?? s.acCommittedA.map({ Int($0.rounded()) }), v > 0 {
+            ac = min(v, charging.acCeiling)
+        }
+        if !edited.contains("dc"), let v = s.dcSelectedA ?? s.dcTargetA, v > 0 { dc = v }
+        if !edited.contains("soc"), let v = s.socLimitPct, v >= 50 { soc = v }
+    }
+
+    private func acDetail(_ s: ChargeController.State) -> String {
+        var parts: [String] = []
+        if let c = s.acCommittedA, c > 0 { parts.append(String(format: "Bike %.0f A", c)) }
+        if let sup = s.acSupplyA, sup > 0 { parts.append("Station \(sup) A") }
+        parts.append(charging.acCeilingIsFallback ? "Max 15 A (default)" : "Max \(charging.acCeiling) A")
+        return parts.joined(separator: " · ")
+    }
+
+    private func dcDetail(_ s: ChargeController.State) -> String {
+        var parts: [String] = []
+        if let t = s.dcTargetA, t > 0 { parts.append("Requesting \(t) A") }
+        if let st = s.dcStationA, st > 0 { parts.append("Station \(st) A") }
+        if let c = charging.dcCeiling { parts.append("Max \(c) A") } else { parts.append("Max: waiting for bike") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func currentControl(
+        title: String, value: Binding<Int>, key: String, step: Int,
+        range: ClosedRange<Int>, active: Bool, detail: String,
+        apply: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.dim)
+            stepper(value: value, key: key, step: step, range: range, suffix: "A")
+            Text(detail).font(.caption2).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).lineLimit(3).frame(minHeight: 32)
+            Button("Apply", action: apply)
+                .buttonStyle(.borderedProminent)
+                .disabled(!active || charging.busy || !linkUp)
+        }
+        .frame(maxWidth: .infinity)
+        .opacity(active ? 1 : 0.55)
+    }
+
+    private func stepper(value: Binding<Int>, key: String, step: Int, range: ClosedRange<Int>, suffix: String) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                value.wrappedValue = max(range.lowerBound, value.wrappedValue - step)
+                edited.insert(key)
+            } label: { Image(systemName: "minus").frame(width: 28, height: 28) }
+            .buttonStyle(.bordered)
+            Text("\(value.wrappedValue) \(suffix)")
+                .font(.system(.title2, design: .rounded).weight(.heavy).monospacedDigit())
+                .foregroundStyle(edited.contains(key) ? Palette.high : Palette.drive)
+                .frame(minWidth: 70)
+            Button {
+                value.wrappedValue = min(range.upperBound, value.wrappedValue + step)
+                edited.insert(key)
+            } label: { Image(systemName: "plus").frame(width: 28, height: 28) }
+            .buttonStyle(.bordered)
+        }
+    }
+}
+
+private extension ChargeControls.Pending {
+    var isStop: Bool { if case .stop = self { true } else { false } }
+}
+
+/// "Charge fast to N %, then drop the current so the pack tops off gently."
+private struct BalanceAssistCard: View {
+    @EnvironmentObject var charging: ChargeController
+    @State private var confirmOn = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(isOn: Binding(
+                get: { charging.plan.enabled },
+                set: { on in if on { confirmOn = true } else { charging.plan.enabled = false } }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Balance assist").font(.headline)
+                    Text("Charge at full current, then slow down near the top.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            row("Slow down at", value: $charging.plan.triggerPct, step: 5, range: 50...95, suffix: "%")
+            row("AC current after", value: $charging.plan.acAmps, step: 1,
+                range: 1...charging.acCeiling, suffix: "A")
+            row("DC current after", value: $charging.plan.dcAmps, step: 5,
+                range: 5...max(5, charging.dcCeiling ?? 75), suffix: "A")
+            Toggle("Keep screen on while charging", isOn: $charging.plan.keepScreenOn)
+                .font(.subheadline)
+
+            if charging.plan.enabled, let st = charging.assistStatus {
+                Label(st, systemImage: "battery.75percent")
+                    .font(.footnote).foregroundStyle(Palette.drive)
+            }
+            Text("Works while energiCAN is open, live and connected. It sends one current change per charge, and leaves it alone if you change the current afterwards. To stop at a percentage, set the Charge limit above.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+        .confirmationDialog(
+            "Turn on balance assist?",
+            isPresented: $confirmOn, titleVisibility: .visible
+        ) {
+            Button("Turn on") { charging.plan.enabled = true }
+        } message: {
+            Text("When the battery reaches \(charging.plan.triggerPct) %, energiCAN will send a charge-current command to the bike automatically: \(charging.plan.acAmps) A on AC or \(charging.plan.dcAmps) A on DC.")
+        }
+    }
+
+    private func row(_ title: String, value: Binding<Int>, step: Int, range: ClosedRange<Int>, suffix: String) -> some View {
+        Stepper(value: value, in: range, step: step) {
+            HStack {
+                Text(title).font(.subheadline)
+                Spacer()
+                Text("\(value.wrappedValue) \(suffix)")
+                    .font(.system(.body, design: .rounded).weight(.bold).monospacedDigit())
+                    .foregroundStyle(Palette.drive)
+            }
+        }
+    }
+}
+
+// MARK: - All signals
+
+private struct AllSignalsView: View {
+    @EnvironmentObject var signals: SignalStore
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(signals.signals) { SignalTile(def: $0) }
+            }
+            .padding()
+        }
+        .navigationTitle("All signals")
+    }
+}
+
+struct SignalTile: View {
+    @AppStorage("useFahrenheit") private var useFahrenheit = false
+    @AppStorage("useMiles") private var useMiles = false
+    @EnvironmentObject var signals: SignalStore
+    let def: SignalDef
+
+    var body: some View {
+        let reading = signals.readings[def.id]
+        // Rotating filters refresh non-priority groups every ~12 s.
+        let stale = reading.map { Date().timeIntervalSince1970 - $0.time > 20 } ?? true
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(def.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !def.verified {
+                    Image(systemName: "questionmark.circle").font(.caption2).foregroundStyle(.yellow)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                let shown = reading.map { def.display($0.value, fahrenheit: useFahrenheit, miles: useMiles) }
+                Text(shown?.value ?? "–")
+                    .font(.title3.monospacedDigit().bold())
+                Text(shown?.unit ?? def.display(0, fahrenheit: useFahrenheit, miles: useMiles).unit)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .opacity(stale ? 0.4 : 1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if def.isTemperature { useFahrenheit.toggle() } else if def.hasSwitchableUnit { useMiles.toggle() }
+        }
+    }
+}
+
+private struct EmptyMapCard: View {
+    @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var model: AppModel
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("No signals mapped yet", systemImage: "map").font(.headline)
+            Button {
+                do { try signals.loadStarterMap() } catch { self.error = error.localizedDescription }
+            } label: {
+                Label("Load Energica starter map (34 signals)", systemImage: "square.and.arrow.down")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            Button {
+                Task { await model.startDemo(.riding) }
+            } label: {
+                Label("Try the demo (no dongle needed)", systemImage: "play.rectangle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            Text("Battery, cells, energy, speed, temperatures and charging, decoded by the cool-eva project on a 2021 Eva Ribelle. Check each value against your dash, then mark it verified.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if let error { Text(error).font(.footnote).foregroundStyle(.orange) }
+            Divider()
+            Text("Or map signals yourself:").font(.subheadline.bold())
+            Text("""
+            Energica's CAN messages aren't publicly documented, so MotoCAN learns them from your bike:
+
+            1. Connect the dongle with the ignition on.
+            2. Open **Sniffer** and start monitoring. Bytes that change are highlighted.
+            3. Change one thing (twist the throttle, plug in the charger) and watch which bytes follow it.
+            4. Tap an ID → **Create signal**, set the bytes and scale, and assign a role such as State of charge.
+            5. Compare against the bike's own display, then mark the signal as verified.
+
+            You can also import a signals.json someone else has shared (Settings → Signals).
+            """)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        }
+        .padding()
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+}

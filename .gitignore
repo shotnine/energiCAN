@@ -1,0 +1,16 @@
+# Build output
+.build/
+xtool/
+*.ipa
+*.app
+
+# Local-only files (third-party screenshots and logos, personal notes)
+s1.jpg
+s2.jpg
+icon.jpg
+notes/
+Support/icon-motocan-old.svg
+
+.DS_Store
+.swiftpm/
+.bsp/
