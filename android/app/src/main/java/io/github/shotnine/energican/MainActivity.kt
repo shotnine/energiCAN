@@ -1,0 +1,70 @@
+package io.github.shotnine.energican
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
+import io.github.shotnine.energican.model.AppModel
+import io.github.shotnine.energican.model.Prefs
+import io.github.shotnine.energican.ui.Root
+
+object Graph {
+    lateinit var model: AppModel
+}
+
+class MainActivity : ComponentActivity() {
+    val permissionsGranted = mutableStateOf(false)
+
+    private val requestPerms = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshPermissions()
+        if (permissionsGranted.value) Graph.model.transport.reconnectLast()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Prefs.init(applicationContext)
+        if (!isModelReady()) Graph.model = AppModel(applicationContext)
+        enableEdgeToEdge()
+        refreshPermissions()
+        setContent { Root(Graph.model, this) }
+    }
+
+    private fun isModelReady() = runCatching { Graph.model; true }.getOrDefault(false)
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissions()
+        if (permissionsGranted.value) {
+            Graph.model.transport.refreshAdapterState()
+            Graph.model.transport.reconnectLast()
+        }
+    }
+
+    fun setKeepScreenOn(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private val needed: Array<String>
+        get() = if (Build.VERSION.SDK_INT >= 31)
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun refreshPermissions() {
+        permissionsGranted.value = needed.all { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
+    }
+
+    fun askPermissions() = requestPerms.launch(needed)
+
+    fun hasLocation() = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private val requestLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    fun askLocation() = requestLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+}

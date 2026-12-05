@@ -1,0 +1,273 @@
+package io.github.shotnine.energican.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.shotnine.energican.MainActivity
+import io.github.shotnine.energican.ble.BleTransport
+import io.github.shotnine.energican.model.AppModel
+import io.github.shotnine.energican.model.Prefs
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+/** A tiny per-tab back stack: each screen is a key; the tab's root is the empty stack. */
+class Nav {
+    val stack = androidx.compose.runtime.mutableStateListOf<String>()
+    val top get() = stack.lastOrNull()
+    fun push(s: String) { stack += s }
+    fun pop() { if (stack.isNotEmpty()) stack.removeAt(stack.size - 1) }
+}
+
+@Composable
+fun Root(model: AppModel, activity: MainActivity) {
+    androidx.compose.material3.MaterialTheme(colorScheme = AppColors) {
+        Surface(Modifier.fillMaxSize(), color = Color.Black) {
+            var unitsChosen by Prefs.bool("unitsChosen", false)
+            var riskAccepted by Prefs.bool("riskAccepted", false)
+            val everyLaunch by Prefs.bool("riskNoticeEveryLaunch", false)
+            var noticeDone by rememberSaveable { mutableStateOf(false) }
+            val needsNotice = !noticeDone && (!riskAccepted || everyLaunch)
+
+            LaunchedEffect(model.keepScreenOn) { activity.setKeepScreenOn(model.keepScreenOn) }
+
+            when {
+                needsNotice -> RiskNotice(Modifier.fillMaxSize()) { riskAccepted = true; noticeDone = true }
+                !unitsChosen -> UnitsWelcome { unitsChosen = true }
+                !activity.permissionsGranted.value -> PermissionScreen(activity)
+                else -> Tabs(model, activity)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tabs(model: AppModel, activity: MainActivity) {
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val navs = remember { List(5) { Nav() } }
+    val nav = navs[tab]
+    BackHandler(enabled = nav.stack.isNotEmpty()) { nav.pop() }
+    Scaffold(
+        containerColor = Color.Black,
+        // Each screen's top bar handles the status bar; the navigation bar handles the bottom.
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            NavigationBar(containerColor = Color(0xFF111111)) {
+                listOf(
+                    Triple("Dash", Icons.Default.Speed, 0), Triple("Sniffer", Icons.Default.MonitorHeart, 1),
+                    Triple("Rides", Icons.Default.Route, 2), Triple("Diagnostics", Icons.Default.MedicalServices, 3),
+                    Triple("Settings", Icons.Default.Settings, 4),
+                ).forEach { (label, icon, i) ->
+                    NavigationBarItem(selected = tab == i, onClick = { if (tab == i) navs[i].stack.clear() else tab = i },
+                        icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp, maxLines = 1) })
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.padding(pad)) {
+            when (tab) {
+                0 -> DashboardScreen(model, nav)
+                1 -> SnifferScreen(model, nav)
+                2 -> RidesScreen(model, nav, activity)
+                3 -> DiagnosticsScreen(model, nav)
+                else -> SettingsScreen(model, nav, activity)
+            }
+        }
+    }
+}
+
+const val RISK_TEXT = """energiCAN is an unofficial app. It is not made, endorsed or supported by Energica.
+
+It can send commands to your motorcycle that change charging, ride mode, regen and the clock. These are based on community research, not official documentation, and may behave differently on your bike.
+
+Use it at your own risk. You are responsible for your bike, your safety and anyone around you. The authors accept no liability for damage, injury or warranty issues.
+
+Don't operate the app while riding."""
+
+@Composable
+fun RiskNotice(modifier: Modifier = Modifier, onAccept: (() -> Unit)? = null) {
+    var everyLaunch by Prefs.bool("riskNoticeEveryLaunch", false)
+    Column(modifier.padding(28.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
+        Spacer(Modifier.height(24.dp))
+        Icon(Icons.Default.Warning, null, tint = Palette.yellow, modifier = Modifier.size(52.dp))
+        Text("Use at your own risk", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text(RISK_TEXT, color = Palette.dim, fontSize = 15.sp)
+        if (onAccept != null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Show this every time the app opens", Modifier.weight(1f), fontSize = 14.sp)
+                Switch(everyLaunch, { everyLaunch = it })
+            }
+            Button(onAccept, Modifier.fillMaxWidth().height(52.dp)) { Text("I understand", fontWeight = FontWeight.SemiBold) }
+        }
+    }
+}
+
+@Composable
+private fun UnitsWelcome(done: () -> Unit) {
+    var useMiles by Prefs.bool("useMiles", false)
+    var useF by Prefs.bool("useFahrenheit", false)
+    LaunchedEffect(Unit) {
+        val c = Locale.getDefault().country
+        if (!Prefs.has("useMiles")) useMiles = c in listOf("US", "GB", "LR", "MM")
+        if (!Prefs.has("useFahrenheit")) useF = c in listOf("US", "LR", "MM", "BS", "BZ", "KY", "PW")
+    }
+    Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically)) {
+        Icon(Icons.Default.Straighten, null, tint = Palette.drive, modifier = Modifier.size(48.dp))
+        Text("Choose your units", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text("You can change these any time in Settings, or by tapping a range, odometer or temperature reading.",
+            color = Palette.dim, textAlign = TextAlign.Center)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Speed and distance", fontWeight = FontWeight.SemiBold)
+            Segmented(listOf(false to "km/h · km", true to "mph · miles"), useMiles) { useMiles = it }
+            Text("Temperature", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+            Segmented(listOf(false to "°C", true to "°F"), useF) { useF = it }
+        }
+        Button(done, Modifier.fillMaxWidth().height(52.dp)) { Text("Continue", fontWeight = FontWeight.SemiBold) }
+    }
+}
+
+@Composable
+private fun PermissionScreen(activity: MainActivity) {
+    Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
+        Icon(Icons.Default.Bluetooth, null, tint = Palette.drive, modifier = Modifier.size(48.dp))
+        Text("Bluetooth access", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("energiCAN talks to your OBD dongle over Bluetooth Low Energy. Android asks you to allow finding and connecting to nearby devices" +
+            (if (android.os.Build.VERSION.SDK_INT < 31) " (on this Android version that's part of the location permission; the app doesn't track you)." else "."),
+            color = Palette.dim, textAlign = TextAlign.Center)
+        Button({ activity.askPermissions() }, Modifier.fillMaxWidth().height(52.dp)) { Text("Allow") }
+        Footnote("If Android stops asking, allow \"Nearby devices\" for energiCAN in the system app settings.", align = TextAlign.Center)
+    }
+}
+
+/** Link state pill; tap to open the dongle picker. */
+@Composable
+fun ConnectionButton(model: AppModel) {
+    var show by remember { mutableStateOf(false) }
+    val t = model.transport
+    val live = model.dashboardStreaming || model.elm.isMonitoring
+    val (color, label) = when (t.state) {
+        BleTransport.State.READY -> (if (live) Palette.drive else Color(0xFF66D4CF)) to (if (live) "Live" else "Connected")
+        BleTransport.State.CONNECTING, BleTransport.State.DISCOVERING -> Palette.yellow to "Connecting…"
+        BleTransport.State.SCANNING -> Palette.yellow to "Scanning…"
+        BleTransport.State.POWERED_OFF -> Palette.hot to "Bluetooth off"
+        BleTransport.State.UNAUTHORIZED -> Palette.hot to "No permission"
+        else -> Palette.hot to "Connect"
+    }
+    Row(Modifier.clickable { show = true }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).background(color, CircleShape))
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+    }
+    if (show) ConnectSheet(model) { show = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConnectSheet(model: AppModel, onClose: () -> Unit) {
+    val t = model.transport
+    val elm = model.elm
+    LaunchedEffect(Unit) { if (!t.isReady) t.startScan() }
+    LaunchedEffect(t.state) { if (t.state == BleTransport.State.READY && t.connectedName != null) { /* stay open to show info */ } }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { t.stopScan() } }
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = Color(0xFF111111)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(bottom = 24.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("OBD dongle", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (t.state == BleTransport.State.SCANNING) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                TextButton(onClose) { Text("Done") }
+            }
+            if (t.isReady) {
+                Group("Connected") {
+                    ValueRow("Dongle", t.connectedName ?: "Unknown")
+                    if (elm.adapterInfo.isNotEmpty()) ValueRow("Adapter", elm.adapterInfo)
+                    elm.initError?.let { Footnote(it, color = Palette.high, modifier = Modifier.padding(16.dp)) }
+                    ActionRow("Re-run adapter setup") { model.scope.launchCatching { elm.initialize() } }
+                    ActionRow("Disconnect", color = Palette.hot) { t.disconnect() }
+                }
+            }
+            Group("Nearby devices", footer = "Turn the ignition on so the dongle is powered. Don't pair it in Android's Bluetooth settings; connect from here.") {
+                LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                    items(t.discovered, key = { it.address }) { d ->
+                        Row(Modifier.fillMaxWidth().clickable { t.connect(d.address) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (d.looksLikeOBD) Icons.Default.DirectionsBike else Icons.Default.Bluetooth, null,
+                                tint = if (d.looksLikeOBD) Palette.drive else Palette.dim)
+                            Spacer(Modifier.width(12.dp))
+                            Text(d.name, Modifier.weight(1f))
+                            Footnote("${d.rssi} dBm")
+                        }
+                    }
+                }
+                if (t.discovered.isEmpty()) Footnote("Searching…", modifier = Modifier.padding(16.dp))
+            }
+            t.lastError?.let { Footnote(it, color = Palette.high, modifier = Modifier.padding(20.dp)) }
+            if (!t.isReady && t.state != BleTransport.State.SCANNING) {
+                OutlinedButton({ t.startScan() }, Modifier.padding(16.dp).fillMaxWidth()) { Text("Scan again") }
+            }
+        }
+    }
+}
+
+fun CoroutineScope.launchCatching(block: suspend () -> Unit) =
+    launch { try { block() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }

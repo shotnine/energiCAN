@@ -2,7 +2,7 @@
 
 <img src="Support/AppIcon.png" width="120" align="right" alt="energiCAN icon">
 
-An unofficial iPhone dashboard and toolkit for **Energica** electric motorcycles. It reads the
+An unofficial iPhone and Android dashboard and toolkit for **Energica** electric motorcycles. It reads the
 bike's CAN bus through a Bluetooth LE OBD dongle (built for the **Veepeak OBDCheck BLE+**, an
 ELM327-compatible adapter) and works fully offline.
 
@@ -44,12 +44,16 @@ ELM327-compatible adapter) and works fully offline.
 
 ## Install
 
-Download the latest `.ipa` from [Releases](../../releases) and sideload it (for example with
-[xtool](https://github.com/xtool-org/xtool), AltStore or Sideloadly). With a free Apple ID the app
-must be re-signed every 7 days.
+**iPhone:** download the latest `.ipa` from [Releases](../../releases) and sideload it (for example
+with [xtool](https://github.com/xtool-org/xtool), AltStore or Sideloadly). With a free Apple ID the
+app must be re-signed every 7 days.
+
+**Android (10 or later):** download the latest `.apk` from [Releases](../../releases), open it and
+allow installing from your browser or file manager when Android asks. Allow **Nearby devices**
+when the app asks (on Android 10–11 this is the location permission; the app doesn't track you).
 
 1. Plug the dongle into the bike's OBD port and turn the key on.
-2. Open energiCAN and tap **Connect** (don't pair the dongle in iOS Settings).
+2. Open energiCAN and tap **Connect** (don't pair the dongle in the phone's Bluetooth settings).
 3. The dashboard goes live automatically. No dongle yet? Try **Settings → Demo mode**.
 
 ## Commands the app can send
@@ -113,6 +117,20 @@ xtool dev           # build and install on a USB-connected iPhone
 
 If xtool says the bundle ID is taken, change `bundleID` in `xtool.yml`.
 
+### Android
+
+Kotlin and Jetpack Compose, in `android/`. Needs JDK 17+ and the Android SDK (platform 36).
+
+```sh
+cd android
+./gradlew testDebugUnitTest   # unit tests for the decoding, planner, trip and clock logic
+./gradlew assembleRelease     # → app/build/outputs/apk/release/app-release.apk
+```
+
+Release builds are signed with the key named in `android/keystore.properties` (not in the repo:
+`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without that file they're signed with
+your debug key.
+
 ```
 Package.swift, xtool.yml, build.sh
 Support/            Info.plist, icon.svg → AppIcon.png
@@ -120,6 +138,10 @@ Sources/MotoCAN/
   BLE/              CoreBluetooth link, ELM327 driver (monitor, filters, transmit)
   Model/            signals, charging, ride modes, trip, range, planner, demo bike, clock
   Views/            SwiftUI screens
+android/app/src/main/java/io/github/shotnine/energican/
+  ble/              Android BLE link, ELM327 driver
+  model/            the same models, ported to Kotlin
+  ui/               Compose screens
 ```
 
 ## Credits

@@ -14,3 +14,13 @@ Support/icon-motocan-old.svg
 .DS_Store
 .swiftpm/
 .bsp/
+
+# Android
+android/local.properties
+android/keystore.properties
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+*.apk
+*.jks
