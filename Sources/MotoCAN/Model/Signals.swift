@@ -262,7 +262,11 @@ final class SignalStore: ObservableObject {
 
     /// The bundled starter map for the Energica Eva Ribelle (facts from the cool-eva project).
     static var starterMapURL: URL? {
+        #if SWIFT_PACKAGE
         Bundle.module.url(forResource: "energica-starter-signals", withExtension: "json")
+        #else
+        Bundle.main.url(forResource: "energica-starter-signals", withExtension: "json")
+        #endif
     }
 
     /// Adds the starter signals. Existing signals with the same name are left alone.

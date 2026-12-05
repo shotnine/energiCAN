@@ -10,12 +10,14 @@
 	<string>1.0.3</string>
 	<key>CFBundleVersion</key>
 	<string>23</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>MotoCAN connects to your BLE OBD dongle to read data from your motorcycle.</string>
+	<string>energiCAN connects to your Bluetooth OBD dongle to read data from your motorcycle.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>MotoCAN uses GPS to measure ride distance and speed.</string>
+	<string>energiCAN uses GPS to measure ride distance and speed.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
