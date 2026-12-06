@@ -24,6 +24,7 @@ struct MotoCANApp: App {
                 .environmentObject(model.modes)
                 .environmentObject(model.counters)
                 .environmentObject(model.batteryAlerts)
+                .environmentObject(model.spreadLog)
                 .preferredColorScheme(.dark)
                 .tint(.green)
         }

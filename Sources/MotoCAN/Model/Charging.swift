@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 /// Charge-session telemetry and the charge commands (set AC/DC current, stop, SOC limit).
 ///
@@ -141,6 +142,28 @@ final class ChargeController: ObservableObject {
         var acAmps = 4
         var dcAmps = 20
         var keepScreenOn = true
+        /// App-side balance goal: tell the rider (and optionally stop the charge) once the cell
+        /// spread has stayed at or under this many mV for 2 minutes above `triggerPct`.
+        var goalEnabled = false
+        var goalMv = 20
+        var stopAtGoal = false
+
+        static let goalRange = 5...50
+
+        init() {}
+
+        // Older saved plans lack the goal fields; fill them in rather than discarding the plan.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+            triggerPct = try c.decodeIfPresent(Int.self, forKey: .triggerPct) ?? 80
+            acAmps = try c.decodeIfPresent(Int.self, forKey: .acAmps) ?? 4
+            dcAmps = try c.decodeIfPresent(Int.self, forKey: .dcAmps) ?? 20
+            keepScreenOn = try c.decodeIfPresent(Bool.self, forKey: .keepScreenOn) ?? true
+            goalEnabled = try c.decodeIfPresent(Bool.self, forKey: .goalEnabled) ?? false
+            goalMv = try c.decodeIfPresent(Int.self, forKey: .goalMv) ?? 20
+            stopAtGoal = try c.decodeIfPresent(Bool.self, forKey: .stopAtGoal) ?? false
+        }
     }
 
     @Published var plan: BalancePlan = {
@@ -159,7 +182,53 @@ final class ChargeController: ObservableObject {
     private var assistLastAttempt: TimeInterval = 0
     private var assistRunning = false
 
+    // MARK: - Balance goal
+
+    @Published private(set) var goalStatus: String?
+    private var goalSince: TimeInterval?
+    private var goalDone = false
+
+    /// Called from the refresh loop while charging, with the latest SoC and cell spread (mV).
+    func evaluateGoal(soc: Double?, spreadMv: Double?) async {
+        guard plan.goalEnabled, !goalDone, state.session == .ac || state.session == .dc else { return }
+        let goal = Double(min(max(plan.goalMv, BalancePlan.goalRange.lowerBound), BalancePlan.goalRange.upperBound))
+        guard let soc, let spreadMv else { goalStatus = "Waiting for cell readings."; return }
+        guard soc >= Double(plan.triggerPct) else {
+            goalStatus = String(format: "Watching from %d %% (now %.0f %%, spread %.0f mV).", plan.triggerPct, soc, spreadMv)
+            goalSince = nil
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        guard spreadMv <= goal else {
+            goalSince = nil
+            goalStatus = String(format: "Spread %.0f mV, goal %.0f mV.", spreadMv, goal)
+            return
+        }
+        if goalSince == nil { goalSince = now }
+        let held = now - goalSince!
+        guard held >= 120 else {
+            goalStatus = String(format: "Spread %.0f mV: at goal, confirming (%.0f s).", spreadMv, 120 - held)
+            return
+        }
+        goalDone = true
+        var text = String(format: "Cells balanced to %.0f mV at %.0f %%.", spreadMv, soc)
+        if plan.stopAtGoal && controlsAvailable {
+            await stopCharging()
+            text += " Charging stopped."
+        }
+        goalStatus = text
+        let content = UNMutableNotificationContent()
+        content.title = "energiCAN charging"
+        content.body = text
+        content.sound = .default
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "balance-goal", content: content, trigger: nil))
+    }
+
     private func resetAssistForNewSession() {
+        goalDone = false
+        goalSince = nil
+        goalStatus = nil
         assistDone = false
         assistAttempts = 0
         assistLastAttempt = 0

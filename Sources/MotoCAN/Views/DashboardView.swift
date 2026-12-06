@@ -572,6 +572,7 @@ private struct RideDash: View {
         case "battery": BatteryBar(soc: signals.value(for: .soc))
         case "cells": CellPanel()
         case "pinned": PinnedSignals()
+        case "spreadLog": SpreadRecordCard()
         default: EmptyView()
         }
     }
@@ -995,6 +996,7 @@ private struct ChargeDash: View {
             if charging.controlsAvailable {
                 ChargeControls()
                 BalanceAssistCard()
+                SpreadRecordCard()
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("Charging controls are off", systemImage: "lock").font(.headline)
@@ -1248,7 +1250,29 @@ private struct BalanceAssistCard: View {
                 Label(st, systemImage: "battery.75percent")
                     .font(.footnote).foregroundStyle(Palette.drive)
             }
-            Text("Works while energiCAN is open, live and connected. It sends one current change per charge, and leaves it alone if you change the current afterwards. To stop at a percentage, set the Charge limit above.")
+
+            Divider().overlay(Color.white.opacity(0.15))
+            Toggle(isOn: Binding(get: { charging.plan.goalEnabled }, set: { on in
+                charging.plan.goalEnabled = on
+                if on { CounterStore.askNotificationPermission() }
+            })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Cell spread goal").font(.headline)
+                    Text("Tells you when the cells are balanced.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if charging.plan.goalEnabled {
+                row("Goal", value: $charging.plan.goalMv, step: 5, range: ChargeController.BalancePlan.goalRange, suffix: "mV")
+                Toggle("Stop charging at the goal", isOn: $charging.plan.stopAtGoal)
+                    .font(.subheadline)
+                    .disabled(!charging.controlsAvailable)
+                if let st = charging.goalStatus {
+                    Label(st, systemImage: "scope").font(.footnote).foregroundStyle(Palette.drive)
+                }
+                Text("Checked from \(charging.plan.triggerPct) % up, and only counts once the spread has stayed at or under the goal for 2 minutes. The bike's own balancing target can't be changed over OBD (no command for it is known), so this only watches. The goal can be set from 5 to 50 mV: below 5 mV is within the sensor's noise. Balancing mostly happens near full, so a low charge limit may never reach the goal.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            Text("Balance assist works while energiCAN is open, live and connected. It sends one current change per charge, and leaves it alone if you change the current afterwards. To stop at a percentage, set the Charge limit above.")
                 .font(.caption2).foregroundStyle(.secondary)
         }
         .padding()
@@ -1398,7 +1422,7 @@ private struct EmptyMapCard: View {
 
 /// Order and visibility of the ride screen's blocks and swipe pages, stored as comma lists.
 enum RideLayout {
-    static let sections = ["power", "powerBar", "peaks", "range", "rangeAtSpeeds", "pinned", "battery", "cells"]
+    static let sections = ["power", "powerBar", "peaks", "range", "rangeAtSpeeds", "pinned", "battery", "cells", "spreadLog"]
     static let pages = ["trip", "counters", "tilt"]
 
     static func name(_ id: String) -> String {
@@ -1411,6 +1435,7 @@ enum RideLayout {
         case "battery": "Battery bar"
         case "cells": "Cells and temperatures"
         case "pinned": "Signals you added"
+        case "spreadLog": "Highest cell spread"
         case "trip": "Trip page"
         case "counters": "Trip counters page"
         case "tilt": "Tilt page"
@@ -1492,5 +1517,99 @@ private struct IdleCountdown: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(model.idleCountdown.map { "Bike idle, \($0) seconds. Tap to keep it on." } ?? "Turn the bike off. Tap to dismiss.")
+    }
+}
+
+/// Highest cell spread on record: at rest, under load, and today. Tap for the daily history.
+private struct SpreadRecordCard: View {
+    @EnvironmentObject var log: CellSpreadLog
+    @State private var showHistory = false
+
+    var body: some View {
+        let s = log.store
+        Button { showHistory = true } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Highest cell spread").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Palette.dim)
+                }
+                HStack(alignment: .top) {
+                    entry("At rest", s.rest)
+                    entry("Under load", s.load)
+                    entry("Today", log.today)
+                }
+            }
+            .padding()
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $showHistory) { SpreadHistory() }
+    }
+
+    private func entry(_ title: String, _ e: CellSpreadLog.Entry?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(Palette.dim)
+            Text(e.map { String(format: "%.0f mV", $0.mv) } ?? "–")
+                .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(e.map { $0.mv >= 50 ? Palette.hot : $0.mv >= 25 ? Palette.high : Color.white } ?? .white)
+            if let e {
+                Text(e.date.formatted(.dateTime.day().month(.abbreviated)))
+                    .font(.caption2).foregroundStyle(Palette.dim)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SpreadHistory: View {
+    @EnvironmentObject var log: CellSpreadLog
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmReset = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    row("At rest", log.store.rest)
+                    row("Under load", log.store.load)
+                } header: {
+                    Text("Records")
+                } footer: {
+                    Text("At rest means under 2 kW in or out; under load, the spread widens with voltage sag and doesn't mean the pack is out of balance. A reading only counts if it held for two samples in a row.")
+                }
+                Section("Highest each day") {
+                    if log.store.daily.isEmpty { Text("Nothing recorded yet.").foregroundStyle(.secondary) }
+                    ForEach(log.store.daily) { row($0.date.formatted(date: .abbreviated, time: .omitted), $0) }
+                }
+                Section {
+                    Button("Reset records", role: .destructive) { confirmReset = true }
+                }
+            }
+            .navigationTitle("Cell spread")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .confirmationDialog("Reset cell spread records?", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("Reset", role: .destructive) { log.reset() }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ e: CellSpreadLog.Entry?) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let e {
+                    Text([e.context,
+                          e.soc.map { String(format: "%.0f %%", $0) },
+                          e.powerKW.map { String(format: "%.0f kW", $0) },
+                          e.date.formatted(date: .omitted, time: .shortened)]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text(e.map { String(format: "%.0f mV", $0.mv) } ?? "–").font(.body.monospacedDigit().bold())
+        }
     }
 }

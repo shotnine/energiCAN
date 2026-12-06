@@ -16,6 +16,7 @@ final class AppModel: ObservableObject {
     let charging: ChargeController
     let counters = CounterStore()
     let batteryAlerts = BatteryAlertStore()
+    let spreadLog = CellSpreadLog()
     let blinkerAlerts = BlinkerAlerts()
     let liveActivity = RideLiveActivity()
 
@@ -256,6 +257,21 @@ final class AppModel: ObservableObject {
                              toggled: toggled, lit: blinkLit, dt: 0.2, demo: demo != nil)
         if demo == nil, let odo = signals.value(for: .odometer) { counters.observe(odo: odo) }
         updateIdle()
+        do {
+            let s = charging.state.session
+            let lo = signals.value(for: .cellMin), hi = signals.value(for: .cellMax)
+            let chargingNow = s == .ac || s == .dc
+            if demo == nil, let lo, let hi, let def = signals.definition(for: .cellMax),
+               let t = signals.readings[def.id]?.time {
+                spreadLog.observe(low: lo, high: hi, time: t, soc: signals.value(for: .soc), powerKW: currentPowerKW,
+                                  context: chargingNow ? "charging" : (currentSpeedKmh ?? 0) > 3 ? "riding" : "parked")
+            }
+            if chargingNow {
+                let spread = (lo != nil && hi != nil) ? (hi! - lo!) * 1000 : nil
+                let soc = signals.value(for: .soc)
+                Task { await self.charging.evaluateGoal(soc: soc, spreadMv: spread) }
+            }
+        }
         liveActivity.update(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc
