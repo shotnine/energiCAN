@@ -153,7 +153,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Ride screen")
                 } footer: {
-                    Text("Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded (Rides tab). You can also hold the speed on the ride screen to switch. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                    Text("Hold any block on the ride screen to rearrange it. Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded (Rides tab). You can also switch it while rearranging the ride screen. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
                 }
                 Section {
                     ForEach($batteryAlerts.alerts) { $a in
@@ -490,6 +490,8 @@ struct LogsView: View {
 
 /// Drag to reorder the speed page blocks and swipe pages; tick to show or hide blocks.
 struct RideLayoutEditor: View {
+    @EnvironmentObject var signals: SignalStore
+    @AppStorage("ride.pinned") private var pinned = ""
     @AppStorage("ride.layout") private var order = ""
     @AppStorage("ride.layoutHidden") private var hidden = ""
     @AppStorage("ride.pageOrder") private var pageOrder = ""
@@ -498,28 +500,34 @@ struct RideLayoutEditor: View {
         let hiddenSet = Set(hidden.split(separator: ",").map(String.init))
         List {
             Section {
-                ForEach(RideLayout.ordered(order, all: RideLayout.sections), id: \.self) { id in
+                ForEach(RideLayout.items(order: order, pinned: pinned), id: \.self) { id in
                     Button {
+                        if id.hasPrefix("sig:"), let u = UUID(uuidString: String(id.dropFirst(4))) {
+                            RideLayout.setPinned(RideLayout.pinned().filter { $0 != u })
+                            pinned = UserDefaults.standard.string(forKey: "ride.pinned") ?? ""
+                            return
+                        }
                         var h = hiddenSet
                         if h.contains(id) { h.remove(id) } else { h.insert(id) }
                         hidden = h.sorted().joined(separator: ",")
                     } label: {
                         HStack {
-                            Image(systemName: hiddenSet.contains(id) ? "circle" : "checkmark.circle.fill")
+                            Image(systemName: id.hasPrefix("sig:") ? "pin.fill"
+                                  : hiddenSet.contains(id) ? "circle" : "checkmark.circle.fill")
                                 .foregroundStyle(hiddenSet.contains(id) ? Color.secondary : Color.green)
-                            Text(RideLayout.name(id)).foregroundStyle(.primary)
+                            Text(name(id)).foregroundStyle(.primary)
                         }
                     }
                 }
                 .onMove { from, to in
-                    var list = RideLayout.ordered(order, all: RideLayout.sections)
+                    var list = RideLayout.items(order: order, pinned: pinned)
                     list.move(fromOffsets: from, toOffset: to)
                     order = list.joined(separator: ",")
                 }
             } header: {
-                Text("Speed page, below the speed")
+                Text("Speed page")
             } footer: {
-                Text("Mode buttons, indicators and the speed always stay at the top.")
+                Text("Tap to show or hide a block (tapping a pinned signal removes it). You can also hold any block on the ride screen to rearrange it there. Newly added items go to the bottom.")
             }
             Section {
                 ForEach(RideLayout.ordered(pageOrder, all: RideLayout.pages), id: \.self) { id in
@@ -542,5 +550,12 @@ struct RideLayoutEditor: View {
         .environment(\.editMode, .constant(.active))
         .navigationTitle("Arrange ride screen")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func name(_ id: String) -> String {
+        if id.hasPrefix("sig:"), let u = UUID(uuidString: String(id.dropFirst(4))) {
+            return signals.signals.first { $0.id == u }?.name ?? "Signal"
+        }
+        return RideLayout.name(id)
     }
 }
