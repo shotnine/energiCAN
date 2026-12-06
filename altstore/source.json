@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.10",
+          "buildVersion": "30",
+          "date": "2026-12-06",
+          "localizedDescription": "- Smoother scrolling: holding a block now opens a menu (Rearrange screen, Hide, speed source, tile width) instead of a hold gesture that fought with scrolling.\n- The turn-signal edge flash is now limited to the speed readout.\n- Pinned signals can be full, half, third or quarter width and share rows. Set this from the hold menu or while rearranging. New tiles are half width.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.10/energiCAN-1.0.10.ipa",
+          "size": 5176896,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.9",
           "buildVersion": "29",
           "date": "2026-12-06",
@@ -41,6 +50,16 @@
     }
   ],
   "news": [
+    {
+      "title": "energiCAN 1.0.10",
+      "identifier": "release-1.0.10",
+      "caption": "Smoother scrolling: holding a block now opens a menu (Rearrange screen, Hide, speed source, tile width) instead of a hol",
+      "date": "2026-12-06",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.10"
+    },
     {
       "title": "energiCAN 1.0.9",
       "identifier": "release-1.0.9",
