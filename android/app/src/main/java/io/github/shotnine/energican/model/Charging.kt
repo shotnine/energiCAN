@@ -45,7 +45,11 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
 
     data class BalancePlan(
         val enabled: Boolean = false, val triggerPct: Int = 80, val acAmps: Int = 4, val dcAmps: Int = 20, val keepScreenOn: Boolean = true,
-    )
+        /** App-side balance goal: notify (and optionally stop) once the spread stays ≤ goalMv for 2 min above triggerPct. */
+        val goalEnabled: Boolean = false, val goalMv: Int = 20, val stopAtGoal: Boolean = false,
+    ) {
+        companion object { val goalRange = 5..50 }
+    }
 
     var state by mutableStateOf(State()); private set
     var busy by mutableStateOf(false); private set
@@ -107,11 +111,13 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
     fun updatePlan(p: BalancePlan) {
         plan = p
         Prefs.sp.edit().putString("balancePlan", JSONObject().put("enabled", p.enabled).put("triggerPct", p.triggerPct)
-            .put("acAmps", p.acAmps).put("dcAmps", p.dcAmps).put("keepScreenOn", p.keepScreenOn).toString()).apply()
+            .put("acAmps", p.acAmps).put("dcAmps", p.dcAmps).put("keepScreenOn", p.keepScreenOn)
+            .put("goalEnabled", p.goalEnabled).put("goalMv", p.goalMv).put("stopAtGoal", p.stopAtGoal).toString()).apply()
     }
     private fun loadPlan(): BalancePlan {
         val o = runCatching { JSONObject(Prefs.sp.getString("balancePlan", null) ?: return BalancePlan()) }.getOrNull() ?: return BalancePlan()
-        return BalancePlan(o.optBoolean("enabled"), o.optInt("triggerPct", 80), o.optInt("acAmps", 4), o.optInt("dcAmps", 20), o.optBoolean("keepScreenOn", true))
+        return BalancePlan(o.optBoolean("enabled"), o.optInt("triggerPct", 80), o.optInt("acAmps", 4), o.optInt("dcAmps", 20), o.optBoolean("keepScreenOn", true),
+            o.optBoolean("goalEnabled"), o.optInt("goalMv", 20), o.optBoolean("stopAtGoal"))
     }
 
     var assistStatus by mutableStateOf<String?>(null); private set
@@ -120,7 +126,37 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
     private var assistLastAttempt = 0.0
     private var assistRunning = false
 
+    // Balance goal
+
+    var goalStatus by mutableStateOf<String?>(null); private set
+    private var goalSince: Double? = null
+    private var goalDone = false
+    private var goalRunning = false
+
+    suspend fun evaluateGoal(soc: Double?, spreadMv: Double?) {
+        if (!plan.goalEnabled || goalDone || goalRunning || !state.session.charging) return
+        val goal = plan.goalMv.coerceIn(BalancePlan.goalRange).toDouble()
+        if (soc == null || spreadMv == null) { goalStatus = "Waiting for cell readings."; return }
+        if (soc < plan.triggerPct) {
+            goalStatus = "Watching from %d %% (now %.0f %%, spread %.0f mV).".format(plan.triggerPct, soc, spreadMv)
+            goalSince = null; return
+        }
+        val now = nowSec()
+        if (spreadMv > goal) { goalSince = null; goalStatus = "Spread %.0f mV, goal %.0f mV.".format(spreadMv, goal); return }
+        if (goalSince == null) goalSince = now
+        val held = now - goalSince!!
+        if (held < 120) { goalStatus = "Spread %.0f mV: at goal, confirming (%.0f s).".format(spreadMv, 120 - held); return }
+        goalDone = true
+        goalRunning = true
+        var text = "Cells balanced to %.0f mV at %.0f %%.".format(spreadMv, soc)
+        if (plan.stopAtGoal && controlsAvailable) { stopCharging(); text += " Charging stopped." }
+        goalRunning = false
+        goalStatus = text
+        Notifier.alert(2001, "energiCAN charging", text)
+    }
+
     private fun resetAssistForNewSession() {
+        goalDone = false; goalSince = null; goalStatus = null
         assistDone = false; assistAttempts = 0; assistLastAttempt = 0.0
         assistStatus = if (plan.enabled) "Waiting for ${plan.triggerPct} %." else null
     }

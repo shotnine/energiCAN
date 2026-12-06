@@ -35,6 +35,9 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
     private var stoppingMonitor = false
     private var wantMonitor = false
     private var rotationJob: Job? = null
+    /** Raw-frame mode is known to be set, and the filter the adapter holds, so switches can skip commands. */
+    private var rawFramesSet = false
+    private var adapterFilter: Pair<String, String>? = null
 
     val isMonitoring get() = mode == Mode.MONITORING
 
@@ -44,6 +47,8 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
         transport.onDisconnect = {
             mode = Mode.OFFLINE
             wantMonitor = false
+            rawFramesSet = false
+            adapterFilter = null
             rotationJob?.cancel()
             pending?.completeExceptionally(ElmException.notConnected())
             pending = null
@@ -52,6 +57,8 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
 
     suspend fun initialize() {
         initError = null
+        rawFramesSet = false
+        adapterFilter = null
         mode = Mode.BUSY
         try {
             runCatching { command("ATZ", 5.0) }          // reset; slow on clones
@@ -81,6 +88,7 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
         while (commandInFlight) delay(20)
         if (mode == Mode.MONITORING && !commandInFlight) stopMonitor()
         commandInFlight = true
+        noteStateChange(cmd)
         try {
             appendTerminal("> $cmd")
             val lines = awaitPrompt(timeout, cmd) { transport.send(cmd + "\r") }
@@ -89,6 +97,14 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
         } finally {
             commandInFlight = false
         }
+    }
+
+    /** Commands that change the CAN formatting or receive filter invalidate what we cached. */
+    private fun noteStateChange(cmd: String) {
+        val c = cmd.uppercase().replace(" ", "")
+        if (c.startsWith("ATCAF")) rawFramesSet = c == "ATCAF0"
+        if (c.startsWith("ATZ") || c.startsWith("ATD") || c.startsWith("ATWS")) { rawFramesSet = false; adapterFilter = null }
+        if (c.startsWith("ATCRA") || c.startsWith("ATCF") || c.startsWith("ATCM")) adapterFilter = null
     }
 
     suspend fun expectOK(cmd: String): List<String> {
@@ -141,21 +157,25 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
     suspend fun startMonitor(filter: CanFilter) = startMonitor(listOf(filter))
 
     /** Monitors several filter groups in turn, [dwell] seconds each. */
-    suspend fun startMonitor(filters: List<CanFilter>, dwell: Double = 0.7) {
-        val first = filters.firstOrNull() ?: return
+    suspend fun startMonitor(filters: List<CanFilter>, dwell: Double = 0.7) = startSchedule(filters.map { it to dwell })
+
+    /** Monitors filter groups in turn, each for its own number of seconds. */
+    suspend fun startSchedule(schedule: List<Pair<CanFilter, Double>>) {
+        val first = schedule.firstOrNull() ?: return
         rotationJob?.cancel()
         rotationJob = null
         overflowCount = 0
-        monitorOne(first)
-        if (filters.size <= 1) return
+        monitorOne(first.first)
+        if (schedule.size <= 1) return
         rotationJob = scope.launch {
             var i = 0
             while (isActive) {
-                delay((dwell * 1000).toLong())
+                delay((schedule[i].second * 1000).toLong())
                 if (!isActive || mode != Mode.MONITORING) return@launch
-                i = (i + 1) % filters.size
+                i = (i + 1) % schedule.size
+                if (schedule[i].first == currentFilter) continue
                 try {
-                    monitorOne(filters[i])
+                    monitorOne(schedule[i].first)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -168,7 +188,7 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
 
     private suspend fun monitorOne(filter: CanFilter) {
         if (mode == Mode.MONITORING) endMonitor()
-        expectOK("ATCAF0")
+        if (!rawFramesSet) expectOK("ATCAF0")
         applyFilter(filter)
         currentFilter = filter
         wantMonitor = true
@@ -199,17 +219,19 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
     }
 
     private suspend fun applyFilter(f: CanFilter) {
-        runCatching { command("ATCRA") }
-        runCatching { command("ATAR") }
-        if (f.isEmpty) return
-        val id = f.id.trim().uppercase()
-        val mask = f.mask.trim().uppercase()
-        if (mask.isEmpty()) {
-            expectOK("ATCRA $id")
-        } else {
-            expectOK("ATCF $id")
-            expectOK("ATCM $mask")
+        if (f.isEmpty) {
+            runCatching { command("ATCRA") }
+            runCatching { command("ATAR") }
+            adapterFilter = null
+            return
         }
+        // Exact or masked, every filter is an ID + mask pair (exact = mask 7FF): two commands, no clearing.
+        val id = f.id.trim().uppercase()
+        val mask = f.mask.trim().uppercase().ifEmpty { "7FF" }
+        if (adapterFilter == id to mask) return
+        expectOK("ATCF $id")
+        expectOK("ATCM $mask")
+        adapterFilter = id to mask
     }
 
     // Receive path

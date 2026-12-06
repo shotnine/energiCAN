@@ -30,7 +30,8 @@ enum class SignalRole(val key: String, val label: String, val defaultUnit: Strin
     RANGE("range", "Range", "km"),
     CONSUMPTION("consumption", "Consumption", "kWh/100km"),
     RESIDUAL_ENERGY("residualEnergy", "Remaining energy", "kWh"),
-    MAINS_VOLTAGE("mainsVoltage", "Mains voltage", "V");
+    MAINS_VOLTAGE("mainsVoltage", "Mains voltage", "V"),
+    DASH_SPEED("dashSpeed", "Speed (dashboard)", "km/h");
 
     companion object {
         fun of(key: String?) = entries.firstOrNull { it.key == key } ?: NONE
@@ -163,6 +164,11 @@ class SignalStore(private val context: Context) {
 
     fun value(role: SignalRole): Double? {
         val def = signals.firstOrNull { it.role == role } ?: return null
+        return readings[def.id]?.value
+    }
+
+    fun valueNamed(name: String): Double? {
+        val def = signals.firstOrNull { it.name == name } ?: return null
         return readings[def.id]?.value
     }
 

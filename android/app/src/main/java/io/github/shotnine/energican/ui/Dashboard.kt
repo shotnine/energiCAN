@@ -78,6 +78,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -97,6 +109,7 @@ import io.github.shotnine.energican.model.ChargeController
 import io.github.shotnine.energican.model.DemoBus
 import io.github.shotnine.energican.model.Prefs
 import io.github.shotnine.energican.model.RangeEstimator
+import io.github.shotnine.energican.model.RideLayout
 import io.github.shotnine.energican.model.RideModes
 import io.github.shotnine.energican.model.SignalDef
 import io.github.shotnine.energican.model.SignalRole
@@ -119,8 +132,10 @@ fun DashboardScreen(model: AppModel, nav: Nav) {
     var userPicked by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val session = model.charging.state.session
+    val autoCharge by Prefs.bool("autoChargeView", true)
     LaunchedEffect(session) {
-        if (!userPicked) mode = if (session.charging) DashMode.CHARGE else DashMode.RIDE
+        // Follow the bike: plugged in → Charge, unplugged → Ride. A new plug-in overrides a manual pick.
+        if (autoCharge) { userPicked = false; mode = if (session.charging) DashMode.CHARGE else DashMode.RIDE }
     }
     Column(Modifier.fillMaxSize()) {
         Bar(if (mode == DashMode.RIDE) "Ride" else "Charge") { ConnectionButton(model) }
@@ -304,99 +319,374 @@ private fun RangeRow(model: AppModel) {
 private fun RideDash(model: AppModel) {
     val tripPage by Prefs.bool("ride.tripPage", true)
     val tiltPage by Prefs.bool("ride.tiltPage", true)
-    val pages = listOf("speed") + (if (tripPage) listOf("trip") else emptyList()) + (if (tiltPage) listOf("tilt") else emptyList())
+    val countersPage by Prefs.bool("ride.countersPage", true)
+    val pageOrder by Prefs.string("ride.pageOrder", "")
+    val on = mapOf("trip" to tripPage, "counters" to countersPage, "tilt" to tiltPage)
+    val pages = listOf("speed") + RideLayout.ordered(pageOrder, RideLayout.pages).filter { on[it] == true }
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
+    var editing by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val banner = model.batteryAlerts.message ?: model.counters.dueMessage
+        if (banner != null) {
+            Row(Modifier.fillMaxWidth().background(Palette.yellow, RoundedCornerShape(24.dp)).clickable {
+                if (model.batteryAlerts.message != null) model.batteryAlerts.message = null else model.counters.dueMessage = null
+            }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Notifications, null, tint = Color.Black)
+                Spacer(Modifier.width(8.dp))
+                Text(banner, color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            }
+        }
         if (pages.size > 1) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 pages.indices.forEach { i ->
-                    val on = i == pager.currentPage
-                    Box(Modifier.padding(horizontal = 4.dp).width(if (on) 22.dp else 8.dp).height(8.dp)
-                        .background(if (on) Color.White else Palette.dim.copy(alpha = 0.5f), CircleShape)
+                    val sel = i == pager.currentPage
+                    Box(Modifier.padding(horizontal = 4.dp).width(if (sel) 22.dp else 8.dp).height(8.dp)
+                        .background(if (sel) Color.White else Palette.dim.copy(alpha = 0.5f), CircleShape)
                         .clickable { scope.launch { pager.animateScrollToPage(i) } })
                 }
             }
         }
-        HorizontalPager(pager, verticalAlignment = Alignment.Top, beyondViewportPageCount = 0) { i ->
+        HorizontalPager(pager, verticalAlignment = Alignment.Top, beyondViewportPageCount = 0, userScrollEnabled = !editing) { i ->
             when (pages.getOrNull(i)) {
                 "trip" -> TripPage(model)
                 "tilt" -> TiltPage(model)
-                else -> SpeedPage(model)
+                "counters" -> CountersPage(model)
+                else -> SpeedPage(model, editing) { editing = it }
             }
         }
     }
 }
 
 @Composable
-private fun SpeedPage(model: AppModel) {
+private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -> Unit) {
     model.tickCount // refresh at 5 Hz
-    var useMiles by Prefs.bool("useMiles", false)
-    val showStand by Prefs.bool("ride.showStand", true)
-    val showPark by Prefs.bool("ride.showParkAssist", true)
-    val showGo by Prefs.bool("ride.showGo", true)
-    val lockReminder by Prefs.bool("ride.lockReminder", false)
-    val throttleCorner by Prefs.string("ride.throttleCorner", "topTrailing")
-    val showBlinkers by Prefs.bool("ride.showBlinkers", true)
+    var layoutOrder by Prefs.string("ride.layout", "")
+    var layoutHidden by Prefs.string("ride.layoutHidden", "")
+    val pinned by Prefs.string("ride.pinned", "")
+    var widths by Prefs.string("ride.sigWidths", "")
+    val items = RideLayout.items(layoutOrder, pinned)
+    val hidden = layoutHidden.split(",").filter { it.isNotBlank() }.toSet()
     val power = model.currentPowerKW
-    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            ModeStrip(model)
-            if (showPark && model.parkAssist != AppModel.ParkAssist.OFF) {
-                val rev = model.parkAssist == AppModel.ParkAssist.REVERSE
-                Indicator(if (rev) "REVERSE" else "CREEP FORWARD", if (rev) Icons.Default.Undo else Icons.Default.SlowMotionVideo,
-                    if (rev) Palette.high else Palette.yellow, model.substateTime)
+
+    fun toggleHidden(id: String) {
+        layoutHidden = (if (id in hidden) hidden - id else hidden + id).sorted().joinToString(",")
+    }
+    fun unpin(id: String) = RideLayout.setPinned(RideLayout.pinned().filter { "sig:$it" != id })
+    fun move(id: String, delta: Int) {
+        val list = items.toMutableList()
+        val i = list.indexOf(id); val j = (i + delta).coerceIn(0, list.size - 1)
+        if (i < 0 || i == j) return
+        list[i] = list[j].also { list[j] = list[i] }
+        layoutOrder = list.joinToString(",")
+    }
+
+    @Composable
+    fun holdable(id: String, modifier: Modifier = Modifier) {
+        var menu by remember { mutableStateOf(false) }
+        Box(modifier.onHold { menu = true }) {
+            RideBlock(model, id, power)
+            BlockMenu(model, id, menu, { menu = false }, widths, { widths = it }, onRearrange = { setEditing(true) },
+                onHide = { toggleHidden(id) }, onRemove = { unpin(id) })
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (editing) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Footnote("Move blocks with the arrows. Tap the eye to hide one.", modifier = Modifier.weight(1f))
+                Button({ setEditing(false) }) { Text("Done") }
             }
-            if (showGo && model.inGo && model.parkAssist == AppModel.ParkAssist.OFF && !model.standDown) {
-                Indicator("GO", Icons.Default.CheckCircle, Palette.drive, model.standTime)
-            }
-            if (showStand && model.standDown) Indicator("KICKSTAND DOWN", Icons.Default.Warning, Palette.high, model.standTime)
-            if (lockReminder && model.needsLockCheck) {
-                Column(Modifier.padding(vertical = 6.dp).fillMaxWidth().heightIn(min = 150.dp)
-                    .background(Palette.yellow.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
-                    .border(2.dp, Palette.yellow.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                    .clickable { model.needsLockCheck = false }.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Icon(Icons.Default.Lock, null, tint = Palette.yellow, modifier = Modifier.size(64.dp))
-                    Text("Disc lock removed?", color = Palette.yellow, fontSize = 22.sp, fontWeight = FontWeight.Black)
-                    Footnote("Tap to confirm")
+            items.forEachIndexed { i, id ->
+                val isSig = id.startsWith("sig:")
+                val isHidden = id in hidden
+                Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(14.dp))
+                    .border(1.dp, Palette.drive.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).padding(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(blockName(model, id), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        if (isSig) {
+                            var wMenu by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton({ wMenu = true }) { Text(widthLabel(RideLayout.width(id, widths))) }
+                                DropdownMenu(wMenu, { wMenu = false }) {
+                                    (1..4).forEach { n -> DropdownMenuItem(text = { Text(widthLabel(n)) }, onClick = { widths = RideLayout.setWidth(n, id, widths); wMenu = false }) }
+                                }
+                            }
+                        }
+                        IconButton({ move(id, -1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move up") }
+                        IconButton({ move(id, 1) }, enabled = i < items.size - 1) { Icon(Icons.Default.ArrowDownward, "Move down") }
+                        IconButton({ if (isSig) unpin(id) else toggleHidden(id) }) {
+                            Icon(if (isSig) Icons.Default.Close else if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                if (isSig) "Remove" else if (isHidden) "Show" else "Hide")
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().heightIn(min = 24.dp).alpha(if (isHidden) 0.25f else 0.8f)) { RideBlock(model, id, power) }
                 }
-            } else {
-                Box(Modifier.fillMaxWidth().clickable { useMiles = !useMiles }) {
-                    val kmh = model.currentSpeedKmh
-                    Readout(kmh?.let { f0(if (useMiles) it / 1.609344 else it) } ?: "–", if (useMiles) "mph" else "km/h", 150.sp,
-                        modifier = Modifier.fillMaxWidth())
-                    if (showBlinkers) BlinkerArrows(model, Modifier.matchParentSize())
-                    if (throttleCorner != "off") {
-                        val align = when (throttleCorner) {
-                            "topLeading" -> Alignment.TopStart; "bottomLeading" -> Alignment.BottomStart
-                            "bottomTrailing" -> Alignment.BottomEnd; else -> Alignment.TopEnd
+            }
+            TextButton({ layoutOrder = ""; layoutHidden = "" }) { Text("Reset layout") }
+        } else {
+            RideLayout.rows(items.filter { it !in hidden }, widths).forEach { row ->
+                if (row.size == 1 && !row[0].startsWith("sig:")) {
+                    holdable(row[0], Modifier.fillMaxWidth())
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        var used = 0f
+                        row.forEach { id ->
+                            val f = 1f / RideLayout.width(id, widths)
+                            used += f
+                            holdable(id, Modifier.weight(f))
                         }
-                        Column(Modifier.align(align).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(model.throttlePct?.let { "${f0(it)}%" } ?: "–", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text("throttle", color = Palette.dim, fontSize = 11.sp)
-                        }
+                        if (used < 0.999f) Spacer(Modifier.weight(1f - used))
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Readout(power?.let { f0(abs(it)) } ?: "–", if ((power ?: 0.0) < -0.5) "kW regen" else "kW", 44.sp,
-                    drawColour(power), Modifier.weight(1f))
-                val wh = power?.let { p -> model.currentSpeedKmh?.takeIf { it > 5 }?.let { p * 1000 / it } }
-                Readout(wh?.let { f0(abs(if (useMiles) it * 1.609344 else it)) } ?: "–", if (useMiles) "Wh/mi" else "Wh/km", 44.sp,
-                    drawColour(wh?.let { it / 150 * 50 }), Modifier.weight(1f))
-            }
-            PowerBar(power)
-            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Stat("Peak", "${f0(model.peakPowerKW)} kW", Palette.high)
-                Stat("Peak regen", "${f0(model.peakRegenKW)} kW", Palette.regen)
-                IconButton({ model.resetPeaks() }) { Icon(Icons.Default.Refresh, "Reset peaks", tint = Palette.dim) }
+        }
+    }
+}
+
+private fun widthLabel(n: Int) = when (n) { 1 -> "Full"; 2 -> "Half"; 3 -> "Third"; else -> "Quarter" }
+
+private fun blockName(model: AppModel, id: String) =
+    if (id.startsWith("sig:")) model.signals.signals.firstOrNull { it.id == id.removePrefix("sig:") }?.name ?: "Signal"
+    else RideLayout.name(id)
+
+/** The hold menu on a ride-screen block. */
+@Composable
+private fun BlockMenu(model: AppModel, id: String, expanded: Boolean, onClose: () -> Unit, widths: String, setWidths: (String) -> Unit,
+                      onRearrange: () -> Unit, onHide: () -> Unit, onRemove: () -> Unit) {
+    var speedSource by Prefs.string("speedSource", "dash")
+    DropdownMenu(expanded, onClose) {
+        DropdownMenuItem(text = { Text("Rearrange screen") }, leadingIcon = { Icon(Icons.Default.Dashboard, null) },
+            onClick = { onClose(); onRearrange() })
+        if (id == "speed") {
+            HorizontalDivider()
+            AppModel.speedSources.forEach { (k, name) ->
+                DropdownMenuItem(text = { Text("Speed from: $name") },
+                    leadingIcon = { if (speedSource == k) Icon(Icons.Default.CheckCircle, null) },
+                    onClick = { speedSource = k; onClose() })
             }
         }
-        RangeRow(model)
-        BatteryBar(model.signals.value(SignalRole.SOC))
-        CellPanel(model)
+        if (id.startsWith("sig:")) {
+            HorizontalDivider()
+            (1..4).forEach { n ->
+                DropdownMenuItem(text = { Text("Width: ${widthLabel(n)}") },
+                    leadingIcon = { if (RideLayout.width(id, widths) == n) Icon(Icons.Default.CheckCircle, null) },
+                    onClick = { setWidths(RideLayout.setWidth(n, id, widths)); onClose() })
+            }
+            DropdownMenuItem(text = { Text("Remove from ride screen") }, onClick = { onClose(); onRemove() })
+        } else {
+            DropdownMenuItem(text = { Text("Hide") }, leadingIcon = { Icon(Icons.Default.VisibilityOff, null) }, onClick = { onClose(); onHide() })
+        }
     }
+}
+
+/** One rearrangeable block of the speed page. */
+@Composable
+private fun RideBlock(model: AppModel, id: String, power: Double?) {
+    var useMiles by Prefs.bool("useMiles", false)
+    when (id) {
+        "modes" -> ModeStrip(model)
+        "indicators" -> IndicatorBlock(model)
+        "speed" -> SpeedBlock(model)
+        "power" -> Row(Modifier.fillMaxWidth()) {
+            Readout(power?.let { f0(abs(it)) } ?: "–", if ((power ?: 0.0) < -0.5) "kW regen" else "kW", 44.sp,
+                drawColour(power), Modifier.weight(1f))
+            val wh = power?.let { p -> model.currentSpeedKmh?.takeIf { it > 5 }?.let { p * 1000 / it } }
+            Readout(wh?.let { f0(abs(if (useMiles) it * 1.609344 else it)) } ?: "–", if (useMiles) "Wh/mi" else "Wh/km", 44.sp,
+                drawColour(wh?.let { it / 150 * 50 }), Modifier.weight(1f))
+        }
+        "powerBar" -> PowerBar(power)
+        "peaks" -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Stat("Peak", "${f0(model.peakPowerKW)} kW", Palette.high)
+            Stat("Peak regen", "${f0(model.peakRegenKW)} kW", Palette.regen)
+            IconButton({ model.resetPeaks() }) { Icon(Icons.Default.Refresh, "Reset peaks", tint = Palette.dim) }
+        }
+        "range" -> RangeRow(model)
+        "rangeAtSpeeds" -> RangeAtSpeeds(model)
+        "battery" -> BatteryBar(model.signals.value(SignalRole.SOC))
+        "cells" -> CellPanel(model)
+        "spreadLog" -> SpreadRecordCard(model)
+        else -> if (id.startsWith("sig:")) {
+            val def = model.signals.signals.firstOrNull { it.id == id.removePrefix("sig:") }
+            if (def != null) {
+                var useF by Prefs.bool("useFahrenheit", false)
+                SignalTile(def, model.signals.readings[def.id], useF, useMiles) {
+                    if (def.isTemperature) useF = !useF else if (def.hasSwitchableUnit) useMiles = !useMiles
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IndicatorBlock(model: AppModel) {
+    val showStand by Prefs.bool("ride.showStand", true)
+    val showPark by Prefs.bool("ride.showParkAssist", true)
+    val showGo by Prefs.bool("ride.showGo", true)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (showPark && model.parkAssist != AppModel.ParkAssist.OFF) {
+            val rev = model.parkAssist == AppModel.ParkAssist.REVERSE
+            Indicator(if (rev) "REVERSE" else "CREEP FORWARD", if (rev) Icons.Default.Undo else Icons.Default.SlowMotionVideo,
+                if (rev) Palette.high else Palette.yellow, model.substateTime)
+        }
+        if (showGo && model.inGo && model.parkAssist == AppModel.ParkAssist.OFF && !model.standDown) {
+            Indicator("GO", Icons.Default.CheckCircle, Palette.drive, model.standTime)
+        }
+        if (showStand && model.standDown) Indicator("KICKSTAND DOWN", Icons.Default.Warning, Palette.high, model.standTime)
+    }
+}
+
+@Composable
+private fun SpeedBlock(model: AppModel) {
+    var useMiles by Prefs.bool("useMiles", false)
+    val lockReminder by Prefs.bool("ride.lockReminder", false)
+    val throttleCorner by Prefs.string("ride.throttleCorner", "topTrailing")
+    val showBlinkers by Prefs.bool("ride.showBlinkers", true)
+    val blinkEdge by Prefs.bool("blinker.edge", false)
+    val showSource by Prefs.bool("ride.showSpeedSource", true)
+    val source by Prefs.string("speedSource", "dash")
+    when {
+        lockReminder && model.needsLockCheck -> Column(Modifier.padding(vertical = 6.dp).fillMaxWidth().heightIn(min = 150.dp)
+            .background(Palette.yellow.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+            .border(2.dp, Palette.yellow.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+            .clickable { model.needsLockCheck = false }.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(Icons.Default.Lock, null, tint = Palette.yellow, modifier = Modifier.size(64.dp))
+            Text("Disc lock removed?", color = Palette.yellow, fontSize = 22.sp, fontWeight = FontWeight.Black)
+            Footnote("Tap to confirm")
+        }
+        model.idleExpired || model.idleCountdown != null -> Column(Modifier.fillMaxWidth().heightIn(min = 170.dp)
+            .background(Palette.high.copy(alpha = 0.12f), RoundedCornerShape(20.dp)).clickable { model.cancelIdle() }.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            val c = model.idleCountdown
+            if (c != null) {
+                Text("$c", color = Palette.high, fontSize = 110.sp, fontWeight = FontWeight.Black)
+                Text("Bike idle · tap to keep it on", color = Palette.high, fontWeight = FontWeight.SemiBold)
+            } else {
+                Icon(Icons.Default.PowerSettingsNew, null, tint = Palette.high, modifier = Modifier.size(72.dp))
+                Text("Turn the bike off", color = Palette.high, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                Footnote("Parked and idle. Tap to dismiss.")
+            }
+        }
+        else -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxWidth().clickable { useMiles = !useMiles }) {
+                if (showBlinkers && blinkEdge) EdgeFlash(model, Modifier.matchParentSize())
+                val kmh = model.currentSpeedKmh
+                Readout(kmh?.let { f0(if (useMiles) it / 1.609344 else it) } ?: "–", if (useMiles) "mph" else "km/h", 150.sp,
+                    modifier = Modifier.fillMaxWidth())
+                if (showBlinkers) BlinkerArrows(model, Modifier.matchParentSize())
+                if (throttleCorner != "off") {
+                    val align = when (throttleCorner) {
+                        "topLeading" -> Alignment.TopStart; "bottomLeading" -> Alignment.BottomStart
+                        "bottomTrailing" -> Alignment.BottomEnd; else -> Alignment.TopEnd
+                    }
+                    Column(Modifier.align(align).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(model.throttlePct?.let { "${f0(it)}%" } ?: "–", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("throttle", color = Palette.dim, fontSize = 11.sp)
+                    }
+                }
+            }
+            if (showSource) Footnote(AppModel.speedSources.firstOrNull { it.first == source }?.second?.lowercase() ?: "")
+        }
+    }
+}
+
+/** A glow on the signalling side of the speed readout. */
+@Composable
+private fun EdgeFlash(model: AppModel, modifier: Modifier) {
+    val flash by Prefs.bool("blinker.flash", true)
+    val b = model.blinker
+    val on = b != AppModel.Blinker.OFF && (model.blinkLit || !flash)
+    val c = if (b == AppModel.Blinker.HAZARD || model.blinkerAlerts.nagging) Palette.high else Palette.drive
+    Row(modifier.clip(RoundedCornerShape(16.dp))) {
+        Box(Modifier.fillMaxHeight().width(44.dp).alpha(if (on && (b == AppModel.Blinker.LEFT || b == AppModel.Blinker.HAZARD)) 0.55f else 0f)
+            .background(Brush.horizontalGradient(listOf(c, Color.Transparent))))
+        Spacer(Modifier.weight(1f))
+        Box(Modifier.fillMaxHeight().width(44.dp).alpha(if (on && (b == AppModel.Blinker.RIGHT || b == AppModel.Blinker.HAZARD)) 0.55f else 0f)
+            .background(Brush.horizontalGradient(listOf(Color.Transparent, c))))
+    }
+}
+
+/** "Range at 60 · 90 · 120" (optional). */
+@Composable
+private fun RangeAtSpeeds(model: AppModel) {
+    val enabled by Prefs.bool("range.atSpeeds", false)
+    if (!enabled) return
+    var useMiles by Prefs.bool("useMiles", false)
+    val s1 by Prefs.double("range.atSpeed1", 60.0)
+    val s2 by Prefs.double("range.atSpeed2", 90.0)
+    val s3 by Prefs.double("range.atSpeed3", 120.0)
+    Row {
+        listOf(s1, s2, s3).distinct().sorted().forEach { v ->
+            Stat("at " + if (useMiles) "%.0f mph".format(v / 1.609344) else "%.0f km/h".format(v),
+                model.rangeKm(v)?.let { if (useMiles) "%.0f mi".format(it / 1.609344) else "%.0f km".format(it) } ?: "–",
+                onTap = { useMiles = !useMiles })
+        }
+    }
+}
+
+/** Highest cell spread on record; tap for the daily history. */
+@Composable
+private fun SpreadRecordCard(model: AppModel) {
+    val log = model.spreadLog
+    val s = log.store
+    var history by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(Palette.card, RoundedCornerShape(18.dp)).clickable { history = true }.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Highest cell spread", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.ChevronRight, null, tint = Palette.dim)
+        }
+        Spacer(Modifier.height(8.dp))
+        Row {
+            SpreadEntry("At rest", s.rest, Modifier.weight(1f))
+            SpreadEntry("Under load", s.load, Modifier.weight(1f))
+            SpreadEntry("Today", log.today, Modifier.weight(1f))
+        }
+    }
+    if (history) SpreadHistory(model) { history = false }
+}
+
+@Composable
+private fun SpreadEntry(title: String, e: io.github.shotnine.energican.model.CellSpreadLog.Entry?, modifier: Modifier) {
+    Column(modifier) {
+        Footnote(title)
+        Text(e?.let { "${f0(it.mv)} mV" } ?: "–", fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            color = e?.let { if (it.mv >= 50) Palette.hot else if (it.mv >= 25) Palette.high else Color.White } ?: Color.White)
+        e?.let { Footnote(DateFormat.getDateInstance(DateFormat.SHORT).format(Date(it.date))) }
+    }
+}
+
+@Composable
+private fun SpreadHistory(model: AppModel, onClose: () -> Unit) {
+    val log = model.spreadLog
+    var confirmReset by remember { mutableStateOf(false) }
+    fun line(e: io.github.shotnine.energican.model.CellSpreadLog.Entry) = listOfNotNull(e.context, e.soc?.let { "${f0(it)} %" },
+        e.powerKW?.let { "${f0(it)} kW" }, DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(e.date))).joinToString(" · ")
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Cell spread") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("At rest" to log.store.rest, "Under load" to log.store.load).forEach { (t, e) ->
+                    Row { Text(t, Modifier.weight(1f)); Text(e?.let { "${f0(it.mv)} mV" } ?: "–", fontWeight = FontWeight.Bold) }
+                    e?.let { Footnote(line(it)) }
+                }
+                Footnote("At rest = under 2 kW in or out. Under load the spread widens with voltage sag and doesn't mean imbalance. A reading only counts if it held for two samples.")
+                HorizontalDivider()
+                Text("Highest each day", fontWeight = FontWeight.SemiBold)
+                if (log.store.daily.isEmpty()) Footnote("Nothing recorded yet.")
+                log.store.daily.forEach { e ->
+                    Row {
+                        Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.date)), Modifier.weight(1f))
+                        Text("${f0(e.mv)} mV", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Done") } },
+        dismissButton = { TextButton({ confirmReset = true }) { Text("Reset", color = Palette.hot) } },
+    )
+    if (confirmReset) Confirm("Reset cell spread records?", "Clears the records and the daily history.", "Reset", true, { confirmReset = false }) { log.reset() }
 }
 
 /** Regen green, draw orange (red when hard); each optional. Input is kW-equivalent. */
@@ -427,13 +717,13 @@ private fun Indicator(text: String, icon: ImageVector, color: Color, since: Doub
     }
 }
 
-/** Turn-signal arrows either side of the speed; orange and bigger after 20 s riding with one on. */
+/** Turn-signal arrows either side of the speed, flashing with the click sound; orange and bigger when forgotten. */
 @Composable
 private fun BlinkerArrows(model: AppModel, modifier: Modifier) {
+    val flash by Prefs.bool("blinker.flash", true)
     val b = model.blinker
-    var lit by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { while (true) { delay(400); lit = !lit } }
-    val forgotten = b != AppModel.Blinker.HAZARD && model.blinkerOnFor > 20 && (model.currentSpeedKmh ?: 0.0) > 15
+    val lit = model.blinkLit || !flash
+    val forgotten = b != AppModel.Blinker.HAZARD && model.blinkerAlerts.nagging && model.blinkerAlerts.nagVisual
     val color = if (b == AppModel.Blinker.HAZARD || forgotten) Palette.high else Palette.drive
     val left = b == AppModel.Blinker.LEFT || b == AppModel.Blinker.HAZARD
     val right = b == AppModel.Blinker.RIGHT || b == AppModel.Blinker.HAZARD
@@ -672,6 +962,7 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
             }
         }
         CellPanel(model)
+        SpreadRecordCard(model)
         RangeRow(model)
     }
 }
@@ -692,10 +983,23 @@ private fun ChargeControls(model: AppModel) {
     var dc by remember { mutableIntStateOf(40) }
     var soc by remember { mutableIntStateOf(80) }
     val edited = remember { androidx.compose.runtime.mutableStateListOf<String>() }
-    var pending by remember { mutableStateOf<Pending?>(null) }
+    val parked = (model.currentSpeedKmh)?.let { it < 1 } ?: false
+    var pendingRaw by remember { mutableStateOf<Pending?>(null) }
     var stopArmed by remember { mutableStateOf(false) }
+    val skipConfirm by Prefs.bool("charge.skipConfirm", false)
+    fun run(p: Pending) {
+        scope.launch {
+            when (p) {
+                is Pending.Ac -> { charging.setCurrent(false, p.a); edited -= "ac" }
+                is Pending.Dc -> { charging.setCurrent(true, p.a); edited -= "dc" }
+                is Pending.Soc -> { charging.setSocLimit(p.p, parked); edited -= "soc" }
+                Pending.Stop -> charging.stopCharging()
+            }
+        }
+    }
+    /** Asks first unless confirmations are off (stopping always asks). */
+    fun ask(p: Pending) { if (skipConfirm && p !is Pending.Stop) run(p) else pendingRaw = p }
     val linkUp = model.transport.isReady || charging.demoMode
-    val parked = model.signals.value(SignalRole.SPEED)?.let { it < 1 } ?: false
 
     LaunchedEffect(s) {
         if ("ac" !in edited) (s.acSelectedA ?: s.acCommittedA?.let { Math.round(it).toInt() })?.takeIf { it > 0 }?.let { ac = minOf(it, charging.acCeiling) }
@@ -717,10 +1021,10 @@ private fun ChargeControls(model: AppModel) {
                     add(charging.dcCeiling?.let { "Max $it A" } ?: "Max: waiting for bike")
                 }.joinToString(" · ")
                 CurrentControl("AC", ac, "ac" in edited, 1, 1..charging.acCeiling, s.session == ChargeController.Session.AC, acDetail,
-                    charging.busy || !linkUp, Modifier.weight(1f), { ac = it; if ("ac" !in edited) edited += "ac" }) { pending = Pending.Ac(ac) }
+                    charging.busy || !linkUp, Modifier.weight(1f), { ac = it; if ("ac" !in edited) edited += "ac" }) { ask(Pending.Ac(ac)) }
                 CurrentControl("DC", dc, "dc" in edited, 5, 5..maxOf(5, charging.dcCeiling ?: 75),
                     s.session == ChargeController.Session.DC && charging.dcCeiling != null, dcDetail,
-                    charging.busy || !linkUp, Modifier.weight(1f), { dc = it; if ("dc" !in edited) edited += "dc" }) { pending = Pending.Dc(dc) }
+                    charging.busy || !linkUp, Modifier.weight(1f), { dc = it; if ("dc" !in edited) edited += "dc" }) { ask(Pending.Dc(dc)) }
             }
             HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -733,10 +1037,10 @@ private fun ChargeControls(model: AppModel) {
             Row {
                 OutlinedButton({ scope.launch { charging.readSocLimit() } }, enabled = !charging.busy && linkUp) { Text("Read") }
                 Spacer(Modifier.weight(1f))
-                Button({ pending = Pending.Soc(soc) }, enabled = !charging.busy && linkUp && (parked || s.session.charging) && s.socLimitPct != soc) { Text("Apply limit") }
+                Button({ ask(Pending.Soc(soc)) }, enabled = !charging.busy && linkUp && (parked || s.session.charging) && s.socLimitPct != soc) { Text("Apply limit") }
             }
             OutlinedButton({
-                if (stopArmed) { pending = Pending.Stop; stopArmed = false }
+                if (stopArmed) { ask(Pending.Stop); stopArmed = false }
                 else { stopArmed = true; scope.launch { delay(3000); stopArmed = false } }
             }, Modifier.fillMaxWidth(), enabled = s.session.charging && !charging.busy && linkUp,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Palette.hot)) {
@@ -746,21 +1050,12 @@ private fun ChargeControls(model: AppModel) {
             charging.status?.let { Footnote(it) }
         }
     }
-    pending?.let { p ->
+    pendingRaw?.let { p ->
         val stop = p is Pending.Stop
         Confirm(p.title,
             if (stop) "Sends the same stop the bike's dash sends. Turn the key on first so the bike stays awake to release the cable, and check that it shows \"Cable unlocked\" before unplugging."
             else "This sends a command to the bike over the OBD port.",
-            if (stop) "Stop charging" else "Send to bike", stop, { pending = null }) {
-            scope.launch {
-                when (p) {
-                    is Pending.Ac -> { charging.setCurrent(false, p.a); edited -= "ac" }
-                    is Pending.Dc -> { charging.setCurrent(true, p.a); edited -= "dc" }
-                    is Pending.Soc -> { charging.setSocLimit(p.p, parked); edited -= "soc" }
-                    Pending.Stop -> charging.stopCharging()
-                }
-            }
-        }
+            if (stop) "Stop charging" else "Send to bike", stop, { pendingRaw = null }) { run(p) }
     }
 }
 
@@ -802,7 +1097,21 @@ private fun BalanceAssistCard(model: AppModel) {
             { charging.updatePlan(plan.copy(dcAmps = minOf(maxOf(5, charging.dcCeiling ?: 75), plan.dcAmps + 5))) })
         SwitchRow("Keep screen on while charging", plan.keepScreenOn) { charging.updatePlan(plan.copy(keepScreenOn = it)) }
         if (plan.enabled) charging.assistStatus?.let { Footnote(it, color = Palette.drive, modifier = Modifier.padding(horizontal = 16.dp)) }
-        Footnote("Works while energiCAN is open, live and connected. It sends one current change per charge, and leaves it alone if you change the current afterwards. To stop at a percentage, set the Charge limit above.",
+        HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.15f))
+        SwitchRow("Cell spread goal", plan.goalEnabled, subtitle = "Tells you when the cells are balanced.") {
+            charging.updatePlan(plan.copy(goalEnabled = it))
+            if (it) io.github.shotnine.energican.model.Notifier.askPermission?.invoke()
+        }
+        if (plan.goalEnabled) {
+            val r = ChargeController.BalancePlan.goalRange
+            StepperRow("Goal", "${plan.goalMv} mV", { charging.updatePlan(plan.copy(goalMv = maxOf(r.first, plan.goalMv - 5))) },
+                { charging.updatePlan(plan.copy(goalMv = minOf(r.last, plan.goalMv + 5))) })
+            SwitchRow("Stop charging at the goal", plan.stopAtGoal, enabled = charging.controlsAvailable) { charging.updatePlan(plan.copy(stopAtGoal = it)) }
+            charging.goalStatus?.let { Footnote(it, color = Palette.drive, modifier = Modifier.padding(horizontal = 16.dp)) }
+            Footnote("Checked from ${plan.triggerPct} % up; counts once the spread stays at or under the goal for 2 minutes. The bike's own balancing target can't be changed over OBD (no command is known), so this only watches. 5–50 mV: below 5 mV is sensor noise. Balancing mostly happens near full.",
+                modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        Footnote("Balance assist works while energiCAN is open, live and connected. It sends one current change per charge, and leaves it alone if you change the current afterwards. To stop at a percentage, set the Charge limit above.",
             modifier = Modifier.padding(16.dp))
     }
     if (confirmOn) Confirm("Turn on balance assist?",
@@ -816,13 +1125,26 @@ private fun BalanceAssistCard(model: AppModel) {
 private fun AllSignalsScreen(model: AppModel, onBack: () -> Unit) {
     var useF by Prefs.bool("useFahrenheit", false)
     var useMiles by Prefs.bool("useMiles", false)
+    val pinned by Prefs.string("ride.pinned", "")
     Column {
         Bar("All signals", onBack)
+        Footnote("Hold a signal to add it to the ride screen.", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         LazyVerticalGrid(GridCells.Fixed(2), Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(model.signals.signals, key = { it.id }) { def ->
-                SignalTile(def, model.signals.readings[def.id], useF, useMiles) {
-                    if (def.isTemperature) useF = !useF else if (def.hasSwitchableUnit) useMiles = !useMiles
+                val isPinned = def.id in pinned.split(",")
+                var menu by remember { mutableStateOf(false) }
+                Box(Modifier.onHold { menu = true }) {
+                    SignalTile(def, model.signals.readings[def.id], useF, useMiles, pinnedMark = isPinned) {
+                        if (def.isTemperature) useF = !useF else if (def.hasSwitchableUnit) useMiles = !useMiles
+                    }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text(if (isPinned) "Remove from ride screen" else "Add to ride screen") }, onClick = {
+                            menu = false
+                            val ids = RideLayout.pinned()
+                            RideLayout.setPinned(if (isPinned) ids - def.id else ids + def.id)
+                        })
+                    }
                 }
             }
         }
@@ -830,18 +1152,20 @@ private fun AllSignalsScreen(model: AppModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SignalTile(def: SignalDef, reading: io.github.shotnine.energican.model.Reading?, useF: Boolean, useMiles: Boolean, onTap: () -> Unit) {
+private fun SignalTile(def: SignalDef, reading: io.github.shotnine.energican.model.Reading?, useF: Boolean, useMiles: Boolean,
+                       pinnedMark: Boolean = false, onTap: () -> Unit) {
     val stale = reading?.let { nowSec() - it.time > 20 } ?: true
     Column(Modifier.fillMaxWidth().background(Color(0xFF1C1C1E), RoundedCornerShape(12.dp)).clickable { onTap() }.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(def.name, color = Palette.dim, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
             if (!def.verified) Icon(Icons.Default.HelpOutline, "Unverified", tint = Palette.yellow, modifier = Modifier.size(12.dp))
+            if (pinnedMark) { Spacer(Modifier.weight(1f)); Icon(Icons.Default.PushPin, "On ride screen", tint = Palette.drive, modifier = Modifier.size(12.dp)) }
         }
         val (v, u) = reading?.let { def.display(it.value, useF, useMiles) } ?: ("–" to def.display(0.0, useF, useMiles).second)
         Row(Modifier.alpha(if (stale) 0.4f else 1f), verticalAlignment = Alignment.Bottom) {
-            Text(v, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.alignByBaseline())
+            Text(v, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline().weight(1f, fill = false))
             Spacer(Modifier.width(4.dp))
-            Text(u, color = Palette.dim, fontSize = 12.sp, modifier = Modifier.alignByBaseline())
+            Text(u, color = Palette.dim, fontSize = 12.sp, maxLines = 1, modifier = Modifier.alignByBaseline())
         }
     }
 }

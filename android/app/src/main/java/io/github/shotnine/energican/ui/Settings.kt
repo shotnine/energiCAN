@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
@@ -87,6 +88,34 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     var confirmClock by remember { mutableStateOf(false) }
     var clockStatus by remember { mutableStateOf<String?>(null) }
     var cornerMenu by remember { mutableStateOf(false) }
+    var autoChargeView by Prefs.bool("autoChargeView", true)
+    var keepOn by Prefs.string("screen.keepOn", "always")
+    var countersPage by Prefs.bool("ride.countersPage", true)
+    var speedSource by Prefs.string("speedSource", "dash")
+    var showSource by Prefs.bool("ride.showSpeedSource", true)
+    var pageOrder by Prefs.string("ride.pageOrder", "")
+    var blinkFlash by Prefs.bool("blinker.flash", true)
+    var blinkEdge by Prefs.bool("blinker.edge", false)
+    var blinkClick by Prefs.bool("blinker.click", false)
+    var clickVolume by Prefs.double("blinker.clickVolume", 0.6)
+    var nagVisual by Prefs.bool("blinker.nagVisual", true)
+    var nagAudio by Prefs.bool("blinker.nagAudio", false)
+    var nagSeconds by Prefs.double("blinker.nagSeconds", 20.0)
+    var turnAlarm by Prefs.bool("blinker.turnAlarm", false)
+    var turnSeconds by Prefs.double("blinker.turnSeconds", 3.0)
+    var atSpeeds by Prefs.bool("range.atSpeeds", false)
+    var atSpeed1 by Prefs.double("range.atSpeed1", 60.0)
+    var atSpeed2 by Prefs.double("range.atSpeed2", 90.0)
+    var atSpeed3 by Prefs.double("range.atSpeed3", 120.0)
+    var skipConfirm by Prefs.bool("charge.skipConfirm", false)
+    var liveOn by Prefs.bool("liveActivity.enabled", false)
+    var liveEnergy by Prefs.bool("liveActivity.energy", true)
+    var idleOn by Prefs.bool("idle.enabled", false)
+    var idleMinutes by Prefs.double("idle.minutes", 5.0)
+    var idleCountdown by Prefs.double("idle.countdown", 15.0)
+    var idleStandOnly by Prefs.bool("idle.standOnly", true)
+    var speedMenu by remember { mutableStateOf(false) }
+    fun speedLabel(kmh: Double) = if (useMiles) "%.0f mph".format(kmh / 1.609344) else "%.0f km/h".format(kmh)
 
     fun guarded(on: Boolean, ack: Ack, set: (Boolean) -> Unit) {
         if (on && !Prefs.sp.getBoolean(ack.key, false)) pendingAck = ack else set(on)
@@ -95,8 +124,13 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     Column(Modifier.fillMaxSize()) {
         Bar("Settings")
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-            Group("Connection", "Starts the live dashboard as soon as the dongle connects.") {
+            Group("Connection", "Go live starts the live dashboard as soon as the dongle connects. Charge view switches the Dash tab to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone sleeping while the app is open.") {
                 SwitchRow("Go live automatically", autoGoLive) { autoGoLive = it }
+                SwitchRow("Charge view when plugged in", autoChargeView) { autoChargeView = it }
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Footnote("Keep screen on")
+                    Segmented(listOf("always" to "Always", "connected" to "Connected", "off" to "Off"), keepOn) { keepOn = it }
+                }
             }
             Group("Units") {
                 Column(Modifier.padding(16.dp)) {
@@ -113,9 +147,26 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 }
                 if (modesOn) SwitchRow("Allow changes while moving", whileMoving) { whileMoving = it }
             }
-            Group("Ride screen", "Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).") {
+            Group("Ride screen", "Hold any block on the ride screen to rearrange, hide or resize it. Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).") {
                 SwitchRow("Trip page (swipe left)", tripPage) { tripPage = it }
                 SwitchRow("Tilt page (swipe left)", tiltPage) { tiltPage = it }
+                SwitchRow("Trip counters page (swipe left)", countersPage) { countersPage = it }
+                val order = io.github.shotnine.energican.model.RideLayout.ordered(pageOrder, io.github.shotnine.energican.model.RideLayout.pages)
+                order.forEachIndexed { i, pg ->
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${i + 1}. ${io.github.shotnine.energican.model.RideLayout.name(pg)}", Modifier.weight(1f), color = Palette.dim)
+                        IconButton({ if (i > 0) pageOrder = order.toMutableList().also { it[i] = it[i - 1]; it[i - 1] = pg }.joinToString(",") }, enabled = i > 0) {
+                            Icon(Icons.Default.ArrowUpward, "Move page earlier")
+                        }
+                    }
+                }
+                Box {
+                    ValueRow("Speed from", AppModel.speedSources.first { it.first == speedSource }.second) { speedMenu = true }
+                    DropdownMenu(speedMenu, { speedMenu = false }) {
+                        AppModel.speedSources.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { speedSource = k; speedMenu = false }) }
+                    }
+                }
+                SwitchRow("Show speed source under speed", showSource) { showSource = it }
                 val corners = listOf("off" to "Off", "topLeading" to "Top left", "topTrailing" to "Top right", "bottomLeading" to "Bottom left", "bottomTrailing" to "Bottom right")
                 Box {
                     ValueRow("Throttle % on speed", corners.first { it.first == throttleCorner }.second) { cornerMenu = true }
@@ -124,7 +175,6 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                     }
                 }
                 SwitchRow("Disc lock reminder", lockReminder) { lockReminder = it }
-                SwitchRow("Turn signal and hazard arrows", showBlinkers) { showBlinkers = it }
                 SwitchRow("Kickstand warning", showStand) { showStand = it }
                 SwitchRow("Go indicator", showGo) { showGo = it }
                 SwitchRow("Reverse / creep indicator", showPark) { showPark = it }
@@ -132,9 +182,64 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 SwitchRow("Regen in green", regenGreen) { regenGreen = it }
                 SwitchRow("Power and consumption in orange/red", drawWarm) { drawWarm = it }
             }
-            Group("Range", if (conservative)
+            Group("Battery alerts", "A notification when the charge drops to each level. It can also switch ride mode or regen (needs ride mode controls on); if changes while moving aren't allowed, the switch waits until you stop. Each alert fires once per discharge and resets when you charge.") {
+                val alerts = model.batteryAlerts
+                alerts.alerts.forEach { a ->
+                    var rideMenu by remember { mutableStateOf(false) }
+                    var regenMenu by remember { mutableStateOf(false) }
+                    fun upd(n: io.github.shotnine.energican.model.BatteryAlert) = alerts.set(alerts.alerts.map { if (it.id == a.id) n else it })
+                    StepperRow("At", "${a.pct} %", { upd(a.copy(pct = maxOf(5, a.pct - 5))) }, { upd(a.copy(pct = minOf(95, a.pct + 5))) })
+                    Box {
+                        ValueRow("  Ride mode", a.rideMap?.let { io.github.shotnine.energican.model.RideModes.rideName(it) } ?: "Don't change") { rideMenu = true }
+                        DropdownMenu(rideMenu, { rideMenu = false }) {
+                            DropdownMenuItem(text = { Text("Don't change") }, onClick = { upd(a.copy(rideMap = null)); rideMenu = false })
+                            io.github.shotnine.energican.model.RideModes.rideOrder.forEach { m ->
+                                DropdownMenuItem(text = { Text(io.github.shotnine.energican.model.RideModes.rideName(m)) }, onClick = { upd(a.copy(rideMap = m)); rideMenu = false })
+                            }
+                        }
+                    }
+                    Box {
+                        ValueRow("  Regen", a.regenMap?.let { io.github.shotnine.energican.model.RideModes.regenName(it) } ?: "Don't change") { regenMenu = true }
+                        DropdownMenu(regenMenu, { regenMenu = false }) {
+                            DropdownMenuItem(text = { Text("Don't change") }, onClick = { upd(a.copy(regenMap = null)); regenMenu = false })
+                            (0..3).forEach { m ->
+                                DropdownMenuItem(text = { Text(io.github.shotnine.energican.model.RideModes.regenName(m)) }, onClick = { upd(a.copy(regenMap = m)); regenMenu = false })
+                            }
+                        }
+                    }
+                    ActionRow("  Delete this alert", Palette.hot) { alerts.set(alerts.alerts.filter { it.id != a.id }) }
+                    RowDivider()
+                }
+                ActionRow("Add battery alert") { alerts.add() }
+            }
+            Group("Parked and idle", "When the key is on, the bike is stopped and not charging for the set time, a countdown replaces the speed; tap it to keep going. At zero it sounds the alarm and asks you to turn the bike off. The app can't switch the bike off itself: no OBD command for that is known.") {
+                SwitchRow("Idle reminder", idleOn) { idleOn = it }
+                if (idleOn) {
+                    StepperRow("After", "%.0f min parked".format(idleMinutes), { idleMinutes = maxOf(1.0, idleMinutes - 1) }, { idleMinutes = minOf(30.0, idleMinutes + 1) })
+                    StepperRow("Countdown", "%.0f s".format(idleCountdown), { idleCountdown = maxOf(5.0, idleCountdown - 5) }, { idleCountdown = minOf(60.0, idleCountdown + 5) })
+                    SwitchRow("Only with the side stand down", idleStandOnly) { idleStandOnly = it }
+                }
+            }
+            Group("Turn signals", "\"Left on\" counts while riding above 15 km/h; hazards never trigger it. \"Turn finished\" uses the phone's gyro: after a real turn (45° or more, so not lane changes), if you've then gone straight for the set time with the signal still on, it sounds the alarm. The phone needs to be mounted on the bike. The bike only reports its signals in bursts, so sound and arrows can lag the lamp by a second or two.") {
+                SwitchRow("Turn signal and hazard arrows", showBlinkers) { showBlinkers = it }
+                if (showBlinkers) {
+                    SwitchRow("Flash the arrows", blinkFlash) { blinkFlash = it }
+                    SwitchRow("Flash the speed's edge too", blinkEdge) { blinkEdge = it }
+                }
+                SwitchRow("Clicking sound", blinkClick) { blinkClick = it }
+                if (blinkClick) StepperRow("Click volume", "%.0f %%".format(clickVolume * 100),
+                    { clickVolume = maxOf(0.1, clickVolume - 0.1); model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.TICK) },
+                    { clickVolume = minOf(1.0, clickVolume + 0.1); model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.TICK) })
+                StepperRow("Left on: after", "%.0f s".format(nagSeconds), { nagSeconds = maxOf(5.0, nagSeconds - 5) }, { nagSeconds = minOf(120.0, nagSeconds + 5) })
+                SwitchRow("Left on: orange arrows", nagVisual) { nagVisual = it }
+                SwitchRow("Left on: alarm sound", nagAudio) { nagAudio = it }
+                SwitchRow("Alarm when the turn is finished", turnAlarm) { turnAlarm = it }
+                if (turnAlarm) StepperRow("Straight for", "%.0f s".format(turnSeconds), { turnSeconds = maxOf(1.0, turnSeconds - 1) }, { turnSeconds = minOf(15.0, turnSeconds + 1) })
+                if (nagAudio || turnAlarm) ActionRow("Play the alarm") { model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.ALARM) }
+            }
+            Group("Range", (if (conservative)
                 "Range from the energy left, minus the reserve, at the chosen speed. Consumption comes from a speed model with 10 % padding, or your last 10 minutes of riding if that was worse. \"Recent riding speed\" uses your average moving speed over the last 10 minutes."
-            else "Shows the range the bike's dash calculates.") {
+            else "Shows the range the bike's dash calculates.") + if (atSpeeds) " Range at set speeds: how far you'd get riding steadily at each speed from now, from a speed model adjusted to your recent consumption, minus the reserve." else "") {
                 Column(Modifier.padding(16.dp)) {
                     Segmented(listOf(false to "Bike's estimate", true to "Conservative"), conservative) { conservative = it }
                     if (conservative) Segmented(listOf("recent" to "Recent speed", "fixed" to "Fixed speed"), basis, Modifier.padding(top = 10.dp)) { basis = it }
@@ -146,16 +251,31 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                         { fixedKmh = maxOf(40.0, fixedKmh - step) }, { fixedKmh = minOf(180.0, fixedKmh + step) })
                     StepperRow("Keep in reserve", "%.0f %%".format(reserve), { reserve = maxOf(0.0, reserve - 5) }, { reserve = minOf(30.0, reserve + 5) })
                 }
+                SwitchRow("Range at set speeds", atSpeeds) { atSpeeds = it }
+                if (atSpeeds) {
+                    val st = if (useMiles) 8.04672 else 10.0
+                    StepperRow("Speed 1", speedLabel(atSpeed1), { atSpeed1 = maxOf(30.0, atSpeed1 - st) }, { atSpeed1 = minOf(200.0, atSpeed1 + st) })
+                    StepperRow("Speed 2", speedLabel(atSpeed2), { atSpeed2 = maxOf(30.0, atSpeed2 - st) }, { atSpeed2 = minOf(200.0, atSpeed2 + st) })
+                    StepperRow("Speed 3", speedLabel(atSpeed3), { atSpeed3 = maxOf(30.0, atSpeed3 - st) }, { atSpeed3 = minOf(200.0, atSpeed3 + st) })
+                }
+            }
+            Group("Range notification", "An ongoing notification with range and charge while the app is connected, Android's version of the iPhone Live Activity. It updates when a number changes, at most every 5 seconds, and goes away 3 minutes after the bike stops reporting.") {
+                SwitchRow("Range in notifications", liveOn) {
+                    liveOn = it
+                    if (it) io.github.shotnine.energican.model.Notifier.askPermission?.invoke()
+                }
+                if (liveOn) SwitchRow("Show energy left (kWh)", liveEnergy) { liveEnergy = it }
             }
             Group("Data") {
                 ValueRow("Signal map", "${model.signals.signals.size}  ›") { nav.push("signals") }
                 ValueRow("Recorded logs", "›") { nav.push("logs") }
             }
-            Group("Charging", "Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send asks for confirmation and is logged.") {
+            Group("Charging", "Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks.") {
                 SwitchRow("Charging controls", chargeOn) {
                     guarded(it, Ack("ack.chargeControls", "Turn on charging controls?",
                         "The app will be able to change the charge current, set the charge limit and stop charging. This uses community-researched commands, not an official feature. Use at your own risk.") { chargeOn = true }) { v -> chargeOn = v }
                 }
+                if (chargeOn) SwitchRow("Ask before each send", !skipConfirm) { skipConfirm = !it }
                 if (model.charging.auditFile.exists()) ActionRow("Share charge command log") { shareFile(ctx, model.charging.auditFile) }
             }
             Group("Demo mode", "Runs the whole app on a simulated bike, no dongle needed. Charging runs 60× faster, and charge commands go to the simulator, not the bike.") {

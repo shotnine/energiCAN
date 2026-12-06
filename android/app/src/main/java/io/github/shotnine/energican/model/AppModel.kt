@@ -29,6 +29,11 @@ class AppModel(context: Context) {
     val diagnostics = Diagnostics(elm, frames)
     val charging = ChargeController(context.applicationContext, elm)
     val modes: ModeController
+    val counters = CounterStore()
+    val batteryAlerts = BatteryAlertStore()
+    val spreadLog = CellSpreadLog()
+    val blinkerAlerts = BlinkerAlerts(context.applicationContext)
+    private val liveNote = LiveNotification()
 
     var peakPowerKW by mutableDoubleStateOf(0.0); private set
     var peakRegenKW by mutableDoubleStateOf(0.0); private set
@@ -51,6 +56,9 @@ class AppModel(context: Context) {
     var rightBlinkTime = 0.0; private set
     private var blinkerSince: Double? = null
     var blinkerOnFor = 0.0; private set
+    /** The app's own flasher (0.4 s on / off), shared by the arrows and the clicks. */
+    var blinkLit by mutableStateOf(true); private set
+    private var blinkPhase = 0
     var rollDeg: Double? = null; private set
     var pitchDeg: Double? = null; private set
     var throttlePct: Double? = null; private set
@@ -90,7 +98,7 @@ class AppModel(context: Context) {
     val blinker: Blinker
         get() {
             val now = nowSec()
-            val l = now - leftBlinkTime < 2; val r = now - rightBlinkTime < 2
+            val l = now - leftBlinkTime < 2.5; val r = now - rightBlinkTime < 2.5
             return when { l && r -> Blinker.HAZARD; l -> Blinker.LEFT; r -> Blinker.RIGHT; else -> Blinker.OFF }
         }
 
@@ -183,7 +191,12 @@ class AppModel(context: Context) {
         recorder.flush()
         charging.publish()
         superviseStream()
-        keepScreenOn = charging.wantsScreenOn
+        keepScreenOn = charging.wantsScreenOn || when (Prefs.string("screen.keepOn", "always").value) {
+            "off" -> false
+            "connected" -> transport.isReady || demo != null
+            else -> true
+        }
+        batteryAlerts.evaluate(signals.value(SignalRole.SOC), charging.state.session.charging, this)
         if (charging.plan.enabled) {
             val soc = signals.value(SignalRole.SOC)
             scope.launch { charging.evaluateAssist(soc) }
@@ -194,19 +207,107 @@ class AppModel(context: Context) {
         }
         rides.tick(currentPowerKW, signals.value(SignalRole.SOC))
         if (needsLockCheck && (currentSpeedKmh ?: 0.0) > 3) needsLockCheck = false
-        if (blinker == Blinker.OFF) { blinkerSince = null; blinkerOnFor = 0.0 } else {
+        val b = blinker
+        var toggled = false
+        if (b == Blinker.OFF) {
+            blinkerSince = null; blinkerOnFor = 0.0; blinkPhase = 0
+            if (!blinkLit) blinkLit = true
+        } else {
             val now = nowSec()
-            if (blinkerSince == null) blinkerSince = now
+            if (blinkerSince == null) { blinkerSince = now; blinkLit = true; toggled = true }
             blinkerOnFor = now - blinkerSince!!
+            blinkPhase++
+            if (blinkPhase % 2 == 0) { blinkLit = !blinkLit; toggled = true }
         }
+        blinkerAlerts.update(b, blinkerOnFor, currentSpeedKmh, toggled, blinkLit, 0.2)
+        if (demo == null) signals.value(SignalRole.ODOMETER)?.let { counters.observe(it) }
+        updateIdle()
+        run {
+            val lo = signals.value(SignalRole.CELL_MIN); val hi = signals.value(SignalRole.CELL_MAX)
+            val chargingNow = charging.state.session.charging
+            val t = signals.definition(SignalRole.CELL_MAX)?.let { signals.readings[it.id]?.time }
+            if (demo == null && lo != null && hi != null && t != null) {
+                spreadLog.observe(lo, hi, t, signals.value(SignalRole.SOC), currentPowerKW,
+                    if (chargingNow) "charging" else if ((currentSpeedKmh ?: 0.0) > 3) "riding" else "parked")
+            }
+            if (chargingNow) {
+                val spread = if (lo != null && hi != null) (hi - lo) * 1000 else null
+                val soc = signals.value(SignalRole.SOC)
+                scope.launch { charging.evaluateGoal(soc, spread) }
+            }
+        }
+        liveNote.update(this)
         trip.tick(signals.value(SignalRole.ODOMETER), currentPowerKW, currentSpeedKmh, signals.value(SignalRole.SOC), charging.state.session.charging, 0.2)
         if (demo == null && nowSec() - lastTripSave > 15) saveTrip()
         recent.add(currentSpeedKmh, currentPowerKW)
         tickCount++
     }
 
+    companion object {
+        val speedSources = listOf("dash" to "Speedometer", "wheel" to "Rear wheel", "front" to "Front wheel", "gps" to "GPS")
+    }
+
+    /** "dash" (speedometer, 0x104, read with the turn signals), "wheel", "front" or "gps". */
+    val speedSource get() = Prefs.string("speedSource", "dash").value
+    val speedFromDash get() = speedSource == "dash" || speedSource == "gps"
+
     val currentSpeedKmh: Double?
-        get() = signals.value(SignalRole.SPEED) ?: if (rides.active != null) rides.currentSpeedKmh else null
+        get() {
+            val dash = signals.value(SignalRole.DASH_SPEED); val rear = signals.value(SignalRole.SPEED)
+            val gps = if (rides.active != null) rides.currentSpeedKmh else null
+            return when (speedSource) {
+                "wheel" -> rear ?: dash ?: gps
+                "front" -> signals.valueNamed("Speed (front wheel)") ?: rear ?: dash ?: gps
+                "gps" -> gps ?: dash ?: rear
+                else -> dash ?: rear ?: gps
+            }
+        }
+
+    /** The range the dashboard shows: the bike's, or the conservative estimate when that's on. km. */
+    val displayRangeKm: Double?
+        get() {
+            if (!Prefs.bool("range.conservative", false).value) return signals.value(SignalRole.RANGE)
+            val e = remainingKWh ?: return null
+            val fixed = Prefs.double("range.speedKmh", 110.0).value
+            val speed = if (Prefs.string("range.basis", "recent").value == "fixed") fixed else recent.avgMovingSpeedKmh ?: fixed
+            return RangeEstimator.estimate(e, speed, recent.whPerKm, Prefs.double("range.reserve", 10.0).value)?.km
+        }
+
+    /** Range at a steady speed: the speed model scaled to recent real consumption (±40 %). km. */
+    fun rangeKm(atSpeedKmh: Double): Double? {
+        val e = remainingKWh ?: return null
+        var factor = 1.0
+        val measured = recent.whPerKm; val avg = recent.avgMovingSpeedKmh
+        if (measured != null && avg != null && avg > 20) factor = (measured / RangeEstimator.modelWhPerKm(avg)).coerceIn(0.6, 1.4)
+        val reserve = Prefs.double("range.reserve", 10.0).value
+        return e * 1000 * maxOf(0.0, 1 - reserve / 100) / (RangeEstimator.modelWhPerKm(atSpeedKmh) * factor)
+    }
+
+    // Parked and idle
+
+    var idleCountdown by mutableStateOf<Int?>(null); private set
+    var idleExpired by mutableStateOf(false); private set
+    private var idleSince: Double? = null
+
+    private fun updateIdle() {
+        val session = charging.state.session
+        val parked = Prefs.bool("idle.enabled", false).value && keyOn && (dashboardStreaming || demo != null) &&
+            !session.charging && (currentSpeedKmh?.let { it < 1 } ?: false) &&
+            (!Prefs.bool("idle.standOnly", true).value || standDown)
+        if (!parked) { idleSince = null; idleCountdown = null; idleExpired = false; return }
+        val now = nowSec()
+        if (idleSince == null) idleSince = now
+        if (idleExpired) return
+        val left = Prefs.double("idle.minutes", 5.0).value * 60 - (now - idleSince!!)
+        val countdown = Prefs.double("idle.countdown", 15.0).value
+        when {
+            left <= 0 -> { idleCountdown = null; idleExpired = true; blinkerAlerts.preview(BlinkerAlerts.Sound.ALARM) }
+            left <= countdown -> idleCountdown = Math.ceil(left).toInt()
+            else -> idleCountdown = null
+        }
+    }
+
+    fun cancelIdle() { idleSince = nowSec(); idleCountdown = null; idleExpired = false }
 
     val remainingKWh: Double?
         get() {
@@ -223,13 +324,44 @@ class AppModel(context: Context) {
             return v * a / 1000
         }
 
-    /** Streams the IDs the dashboard needs in small filter groups, revisiting the hero groups often. */
+    private var streamedSpeedSource = ""
+    private var streamedPinned = ""
+
+    /**
+     * Streams the IDs the dashboard needs in small filter groups, revisiting the hero groups often.
+     * While riding, the speedometer (0x104) and turn signals (0x102) share one filter that is
+     * visited between every other group, so both update together about every 1.5 s.
+     */
     suspend fun startDashboardStream() {
         stopDemo()
-        val groups = CanFilter.groups(signals.mappedIds + ChargeController.streamIds + listOf(0x109, 0x102, 0x101, 0x02C))
-        if (groups.isEmpty()) return
+        val allIds = signals.mappedIds + ChargeController.streamIds + listOf(0x109, 0x102, 0x101, 0x02C)
         val chargingNow = charging.state.session.charging
         streamedForCharging = chargingNow
+        streamedSpeedSource = speedSource
+        streamedPinned = Prefs.string("ride.pinned", "").value
+        if (!chargingNow) {
+            val fastIds = if (speedFromDash && signals.definition(SignalRole.DASH_SPEED) != null) listOf(0x102, 0x104) else listOf(0x102)
+            val fast = CanFilter.covering(fastIds)
+            val groups = CanFilter.groups(allIds.filter { !fast.passes(it) })
+            val heroRoles = setOf(SignalRole.SOC, SignalRole.POWER, SignalRole.PACK_VOLTAGE, SignalRole.PACK_CURRENT, SignalRole.SPEED)
+            val heroIds = signals.signals.filter { it.role in heroRoles && !(speedFromDash && it.role == SignalRole.SPEED) }
+                .mapNotNull { it.numericId }.toMutableSet()
+            heroIds += 0x109
+            val pinned = RideLayout.pinned().toSet()
+            heroIds += signals.signals.filter { it.id in pinned }.mapNotNull { it.numericId }
+            if (speedSource == "front") heroIds += signals.signals.filter { it.name == "Speed (front wheel)" }.mapNotNull { it.numericId }
+            val hero = groups.filter { g -> heroIds.any { g.passes(it) } }
+            val other = groups.filter { g -> heroIds.none { g.passes(it) } }
+            val slow = if (hero.isEmpty() || other.isEmpty()) groups.map { it to 0.7 }
+                else other.flatMap { o -> hero.map { it to 0.5 } + (o to 0.8) }
+            val schedule = slow.flatMap { listOf(fast to 0.7, it) }.ifEmpty { listOf(fast to 0.7) }
+            elm.startSchedule(schedule)
+            dashboardStreaming = true
+            lastMonitoringSeen = nowSec()
+            return
+        }
+        val groups = CanFilter.groups(allIds)
+        if (groups.isEmpty()) return
         val heroRoles = if (chargingNow) setOf(SignalRole.SOC, SignalRole.POWER, SignalRole.PACK_VOLTAGE, SignalRole.PACK_CURRENT)
         else setOf(SignalRole.SOC, SignalRole.POWER, SignalRole.PACK_VOLTAGE, SignalRole.PACK_CURRENT, SignalRole.SPEED)
         val heroIds = signals.signals.filter { it.role in heroRoles }.mapNotNull { it.numericId }.toMutableSet()
@@ -249,7 +381,8 @@ class AppModel(context: Context) {
         if (elm.isMonitoring) lastMonitoringSeen = now
         if (charging.busy || now - lastAutoRestart <= 10) return
         val chargingNow = charging.state.session.charging
-        if (chargingNow != streamedForCharging || now - lastMonitoringSeen > 5) {
+        if (chargingNow != streamedForCharging || now - lastMonitoringSeen > 5 ||
+            (!chargingNow && (speedSource != streamedSpeedSource || Prefs.string("ride.pinned", "").value != streamedPinned))) {
             lastAutoRestart = now
             scope.launch { runCatching { startDashboardStream() } }
         }

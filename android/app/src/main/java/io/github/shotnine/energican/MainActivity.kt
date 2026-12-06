@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import io.github.shotnine.energican.model.AppModel
+import io.github.shotnine.energican.model.Notifier
 import io.github.shotnine.energican.model.Prefs
 import io.github.shotnine.energican.ui.Root
 
@@ -30,6 +31,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(applicationContext)
+        Notifier.init(applicationContext)
+        Notifier.askPermission = { if (Build.VERSION.SDK_INT >= 33 && !Notifier.allowed) requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
         if (!isModelReady()) Graph.model = AppModel(applicationContext)
         enableEdgeToEdge()
         refreshPermissions()
@@ -64,6 +67,8 @@ class MainActivity : ComponentActivity() {
     fun askPermissions() = requestPerms.launch(needed)
 
     fun hasLocation() = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private val requestNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private val requestLocation = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     fun askLocation() = requestLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
