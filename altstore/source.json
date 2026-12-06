@@ -6,7 +6,9 @@
   "iconURL": "https://raw.githubusercontent.com/shotnine/energiCAN/main/Support/AppIcon.png",
   "website": "https://github.com/shotnine/energiCAN",
   "tintColor": "#30D158",
-  "featuredApps": ["com.shotnine.energican"],
+  "featuredApps": [
+    "com.shotnine.energican"
+  ],
   "apps": [
     {
       "name": "energiCAN",
@@ -18,7 +20,17 @@
       "tintColor": "#30D158",
       "category": "utilities",
       "screenshots": [],
-      "versions": [],
+      "versions": [
+        {
+          "version": "1.0.9",
+          "buildVersion": "29",
+          "date": "2026-12-06",
+          "localizedDescription": "- New bundle ID com.shotnine.energican. This installs as a new app next to older energiCAN builds: set your settings up again, then delete the old one.\n- Now available as an AltStore / SideStore source: https://raw.githubusercontent.com/shotnine/energiCAN/main/altstore/source.json\n- Same features as 1.0.8: rearrangeable ride screen (hold any block), turn-signal sounds and alarms, trip counters with reminders, battery alerts, cell-spread records and goal, range at set speeds, idle reminder.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.9/energiCAN-1.0.9.ipa",
+          "size": 5093821,
+          "minOSVersion": "17.0"
+        }
+      ],
       "appPermissions": {
         "entitlements": [],
         "privacy": {
@@ -28,5 +40,16 @@
       }
     }
   ],
-  "news": []
+  "news": [
+    {
+      "title": "energiCAN 1.0.9",
+      "identifier": "release-1.0.9",
+      "caption": "New bundle ID com.shotnine.energican. This installs as a new app next to older energiCAN builds: set your settings up ag",
+      "date": "2026-12-06",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.9"
+    }
+  ]
 }
