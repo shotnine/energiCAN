@@ -75,6 +75,11 @@ struct SettingsView: View {
     @AppStorage("liveActivity.energy") private var liveEnergy = true
     @AppStorage("screen.keepOn") private var keepOn = "always"
     @AppStorage("autoChargeView") private var autoChargeView = true
+    @AppStorage("ride.showSpeedSource") private var showSpeedSource = true
+    @AppStorage("idle.enabled") private var idleEnabled = false
+    @AppStorage("idle.minutes") private var idleMinutes = 5.0
+    @AppStorage("idle.countdown") private var idleCountdown = 15.0
+    @AppStorage("idle.standOnly") private var idleStandOnly = true
     @EnvironmentObject var batteryAlerts: BatteryAlertStore
 
     private func speedLabel(_ kmh: Double) -> String {
@@ -127,9 +132,9 @@ struct SettingsView: View {
                     Toggle("Tilt page (swipe left)", isOn: $tiltPage)
                     Toggle("Trip counters page (swipe left)", isOn: $countersPage)
                     Picker("Speed from", selection: $speedSource) {
-                        Text("Speedometer (faster)").tag("dash")
-                        Text("Rear wheel (accurate)").tag("wheel")
+                        ForEach(AppModel.speedSources, id: \.id) { Text($0.name).tag($0.id) }
                     }
+                    Toggle("Show speed source under speed", isOn: $showSpeedSource)
                     Picker("Throttle % on speed", selection: $throttleCorner) {
                         Text("Off").tag("off")
                         Text("Top left").tag("topLeading")
@@ -148,7 +153,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Ride screen")
                 } footer: {
-                    Text("Speed from the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The rear wheel sensor is within about 1 % of GPS but updates less often. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                    Text("Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded (Rides tab). You can also hold the speed on the ride screen to switch. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
                 }
                 Section {
                     ForEach($batteryAlerts.alerts) { $a in
@@ -172,6 +177,18 @@ struct SettingsView: View {
                     Text("Battery alerts")
                 } footer: {
                     Text("A notification when the charge drops to each level (swipe left to delete one). It can also switch ride mode or regen, e.g. to Eco, which needs ride mode controls turned on above. If changes while moving aren't allowed, the switch waits until you stop. Each alert fires once per discharge and resets when you charge.")
+                }
+                Section {
+                    Toggle("Idle reminder", isOn: $idleEnabled)
+                    if idleEnabled {
+                        Stepper(String(format: "After %.0f min parked", idleMinutes), value: $idleMinutes, in: 1...30)
+                        Stepper(String(format: "Countdown: %.0f s", idleCountdown), value: $idleCountdown, in: 5...60, step: 5)
+                        Toggle("Only with the side stand down", isOn: $idleStandOnly)
+                    }
+                } header: {
+                    Text("Parked and idle")
+                } footer: {
+                    Text("When the key is on, the bike is stopped and not charging for the set time, a countdown replaces the speed; tap it to keep going. At zero it sounds the alarm and asks you to turn the bike off. The app can't switch the bike off itself: no OBD command for that is known.")
                 }
                 Section {
                     Toggle("Turn signal and hazard arrows", isOn: $showBlinkers)

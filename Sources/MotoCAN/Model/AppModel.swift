@@ -255,6 +255,7 @@ final class AppModel: ObservableObject {
         blinkerAlerts.update(blinker: b, onFor: blinkerOnFor, speedKmh: currentSpeedKmh,
                              toggled: toggled, lit: blinkLit, dt: 0.2, demo: demo != nil)
         if demo == nil, let odo = signals.value(for: .odometer) { counters.observe(odo: odo) }
+        updateIdle()
         liveActivity.update(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc
@@ -274,6 +275,53 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: - Parked and idle
+
+    /// Seconds left before the "turn the bike off" reminder, shown in place of the speed.
+    @Published private(set) var idleCountdown: Int?
+    @Published private(set) var idleExpired = false
+    private var idleSince: TimeInterval?
+
+    /// Parked = key on, speed 0, not charging (and side stand down, if that option is on).
+    private func updateIdle() {
+        let d = UserDefaults.standard
+        let now = Date().timeIntervalSince1970
+        let session = charging.state.session
+        let standOnly = d.object(forKey: "idle.standOnly") as? Bool ?? true
+        let parked = d.bool(forKey: "idle.enabled") && keyOn && (dashboardStreaming || demo != nil)
+            && session != .ac && session != .dc
+            && (currentSpeedKmh.map { $0 < 1 } ?? false)
+            && (!standOnly || standDown)
+        guard parked else {
+            idleSince = nil
+            if idleCountdown != nil { idleCountdown = nil }
+            if idleExpired { idleExpired = false }
+            return
+        }
+        if idleSince == nil { idleSince = now }
+        guard !idleExpired else { return }
+        let wait = (d.object(forKey: "idle.minutes") as? Double ?? 5) * 60
+        let countdown = d.object(forKey: "idle.countdown") as? Double ?? 15
+        let left = wait - (now - idleSince!)
+        if left <= 0 {
+            idleCountdown = nil
+            idleExpired = true
+            blinkerAlerts.preview(.alarm)
+        } else if left <= countdown {
+            let c = Int(left.rounded(.up))
+            if c != idleCountdown { idleCountdown = c }
+        } else if idleCountdown != nil {
+            idleCountdown = nil
+        }
+    }
+
+    /// The rider tapped the countdown: keep the bike on and start timing again.
+    func cancelIdle() {
+        idleSince = Date().timeIntervalSince1970
+        idleCountdown = nil
+        idleExpired = false
+    }
+
     /// The last ~10 minutes of riding, for the conservative range estimate.
     private(set) var recent = RecentRiding()
 
@@ -281,11 +329,22 @@ final class AppModel: ObservableObject {
     /// or "wheel" (ABS rear wheel, 0x0A0, ~1 % of GPS).
     var speedSource: String { UserDefaults.standard.string(forKey: "speedSource") ?? "dash" }
 
+    static let speedSources: [(id: String, name: String)] = [
+        ("dash", "Speedometer"), ("wheel", "Rear wheel"), ("front", "Front wheel"), ("gps", "GPS"),
+    ]
+
+    /// Whether the speed comes from 0x104 (read with the turn signals) rather than 0x0A0.
+    var speedFromDash: Bool { speedSource == "dash" || speedSource == "gps" }
+
     var currentSpeedKmh: Double? {
-        let bus = speedSource == "dash"
-            ? signals.value(for: .dashSpeed) ?? signals.value(for: .speed)
-            : signals.value(for: .speed) ?? signals.value(for: .dashSpeed)
-        return bus ?? (rides.active != nil ? rides.currentSpeedKmh : nil)
+        let dash = signals.value(for: .dashSpeed), rear = signals.value(for: .speed)
+        let gps = rides.active != nil ? rides.currentSpeedKmh : nil
+        switch speedSource {
+        case "wheel": return rear ?? dash ?? gps
+        case "front": return signals.value(named: "Speed (front wheel)") ?? rear ?? dash ?? gps
+        case "gps": return gps ?? dash ?? rear       // GPS only while a ride is being recorded
+        default: return dash ?? rear ?? gps
+        }
     }
 
     /// The range the dashboard shows: the bike's own figure, or the app's conservative
@@ -346,15 +405,20 @@ final class AppModel: ObservableObject {
         let chargingNow = charging.state.session == .ac || charging.state.session == .dc
         streamedForCharging = chargingNow
         streamedSpeedSource = speedSource
+        streamedPinned = UserDefaults.standard.string(forKey: "ride.pinned") ?? ""
         if !chargingNow {
-            let fastIDs: [UInt32] = speedSource == "dash" && signals.definition(for: .dashSpeed) != nil
+            let fastIDs: [UInt32] = speedFromDash && signals.definition(for: .dashSpeed) != nil
                 ? [0x102, 0x104] : [0x102]
             let fast = CANFilter.covering(ids: fastIDs)
             let groups = CANFilter.groups(for: allIDs.filter { !fast.passes($0) })
             var heroIDs = Set(signals.signals.filter {
                 [.soc, .power, .packVoltage, .packCurrent, .speed].contains($0.role)
-                    && !(speedSource == "dash" && $0.role == .speed)
+                    && !(speedFromDash && $0.role == .speed)
             }.compactMap(\.numericID))
+            // Signals pinned to the ride screen are refreshed as often as the main numbers.
+            let pinned = Set(RideLayout.pinned())
+            heroIDs.formUnion(signals.signals.filter { pinned.contains($0.id) }.compactMap(\.numericID))
+            if speedSource == "front" { heroIDs.formUnion(signals.signals.filter { $0.name == "Speed (front wheel)" }.compactMap(\.numericID)) }
             heroIDs.insert(0x109)
             let hero = groups.filter { g in heroIDs.contains { g.passes($0) } }
             let other = groups.filter { g in !heroIDs.contains { g.passes($0) } }
@@ -397,6 +461,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var dashboardStreaming = false
     private var streamedForCharging = false
     private var streamedSpeedSource = ""
+    private var streamedPinned = ""
     private var lastMonitoringSeen: TimeInterval = 0
     private var lastAutoRestart: TimeInterval = 0
 
@@ -410,7 +475,8 @@ final class AppModel: ObservableObject {
         guard !charging.busy, now - lastAutoRestart > 10 else { return }
         let chargingNow = charging.state.session == .ac || charging.state.session == .dc
         let dropped = now - lastMonitoringSeen > 5
-        if chargingNow != streamedForCharging || dropped || (!chargingNow && speedSource != streamedSpeedSource) {
+        if chargingNow != streamedForCharging || dropped || (!chargingNow && speedSource != streamedSpeedSource)
+            || (!chargingNow && UserDefaults.standard.string(forKey: "ride.pinned") ?? "" != streamedPinned) {
             lastAutoRestart = now
             Task { try? await self.startDashboardStream() }
         }

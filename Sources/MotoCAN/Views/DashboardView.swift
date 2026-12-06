@@ -400,6 +400,8 @@ private struct RideDash: View {
     @AppStorage("ride.layout") private var layoutOrder = ""
     @AppStorage("ride.layoutHidden") private var layoutHidden = ""
     @AppStorage("ride.pageOrder") private var pageOrder = ""
+    @AppStorage("speedSource") private var speedSource = "dash"
+    @AppStorage("ride.showSpeedSource") private var showSpeedSource = true
     @EnvironmentObject var counters: CounterStore
     @EnvironmentObject var batteryAlerts: BatteryAlertStore
     @State private var page = 0
@@ -504,6 +506,8 @@ private struct RideDash: View {
                     .buttonStyle(.plain)
                     .padding(.vertical, 6)
                     .accessibilityLabel("Disc lock removed? Tap to confirm")
+                } else if model.idleExpired || model.idleCountdown != nil {
+                    IdleCountdown()
                 } else {
                     Readout(value: speedText, unit: useMiles ? "mph" : "km/h", size: 150)
                         .frame(maxWidth: .infinity)
@@ -523,7 +527,18 @@ private struct RideDash: View {
                         }
                         .contentShape(Rectangle())
                         .onTapGesture { useMiles.toggle() }
-                        .accessibilityAddTraits(.isButton).accessibilityHint("Switches between km/h and mph")
+                        .contextMenu {
+                            Picker("Speed from", selection: $speedSource) {
+                                ForEach(AppModel.speedSources, id: \.id) { Text($0.name).tag($0.id) }
+                            }
+                        }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint("Tap to switch between km/h and mph. Hold to choose where the speed comes from.")
+                    if showSpeedSource {
+                        Text(AppModel.speedSources.first { $0.id == speedSource }?.name.lowercased() ?? "")
+                            .font(.caption2).foregroundStyle(Palette.dim)
+                            .padding(.top, -6)
+                    }
                 }
             }
             ForEach(RideLayout.visibleSections(order: layoutOrder, hidden: layoutHidden), id: \.self) { id in
@@ -556,6 +571,7 @@ private struct RideDash: View {
         case "rangeAtSpeeds": RangeAtSpeeds()
         case "battery": BatteryBar(soc: signals.value(for: .soc))
         case "cells": CellPanel()
+        case "pinned": PinnedSignals()
         default: EmptyView()
         }
     }
@@ -1264,14 +1280,35 @@ private struct BalanceAssistCard: View {
 
 private struct AllSignalsView: View {
     @EnvironmentObject var signals: SignalStore
+    @AppStorage("ride.pinned") private var pinned = ""
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(signals.signals) { SignalTile(def: $0) }
+                ForEach(signals.signals) { def in
+                    let isPinned = pinned.contains(def.id.uuidString)
+                    SignalTile(def: def)
+                        .overlay(alignment: .topTrailing) {
+                            if isPinned {
+                                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.green).padding(8)
+                            }
+                        }
+                        .contextMenu {
+                            Button {
+                                var ids = RideLayout.pinned()
+                                if isPinned { ids.removeAll { $0 == def.id } } else { ids.append(def.id) }
+                                RideLayout.setPinned(ids)
+                                pinned = UserDefaults.standard.string(forKey: "ride.pinned") ?? ""
+                            } label: {
+                                Label(isPinned ? "Remove from ride screen" : "Add to ride screen",
+                                      systemImage: isPinned ? "pin.slash" : "pin")
+                            }
+                        }
+                }
             }
             .padding()
+            Text("Hold a signal to add it to the ride screen.").font(.footnote).foregroundStyle(.secondary)
         }
         .navigationTitle("All signals")
     }
@@ -1361,7 +1398,7 @@ private struct EmptyMapCard: View {
 
 /// Order and visibility of the ride screen's blocks and swipe pages, stored as comma lists.
 enum RideLayout {
-    static let sections = ["power", "powerBar", "peaks", "range", "rangeAtSpeeds", "battery", "cells"]
+    static let sections = ["power", "powerBar", "peaks", "range", "rangeAtSpeeds", "pinned", "battery", "cells"]
     static let pages = ["trip", "counters", "tilt"]
 
     static func name(_ id: String) -> String {
@@ -1373,6 +1410,7 @@ enum RideLayout {
         case "rangeAtSpeeds": "Range at set speeds"
         case "battery": "Battery bar"
         case "cells": "Cells and temperatures"
+        case "pinned": "Signals you added"
         case "trip": "Trip page"
         case "counters": "Trip counters page"
         case "tilt": "Tilt page"
@@ -1380,14 +1418,79 @@ enum RideLayout {
         }
     }
 
-    /// Stored order first, then anything new in default order.
+    /// Stored order first, then anything new slotted in after its default predecessor.
     static func ordered(_ stored: String, all: [String]) -> [String] {
-        let s = stored.split(separator: ",").map(String.init).filter(all.contains)
-        return s + all.filter { !s.contains($0) }
+        var s = stored.split(separator: ",").map(String.init).filter(all.contains)
+        guard !s.isEmpty else { return all }
+        for (i, id) in all.enumerated() where !s.contains(id) {
+            if i > 0, let prev = s.firstIndex(of: all[i - 1]) { s.insert(id, at: prev + 1) } else { s.insert(id, at: 0) }
+        }
+        return s
+    }
+
+    /// Signals pinned from All signals to the speed page, by id.
+    static func pinned() -> [UUID] {
+        (UserDefaults.standard.string(forKey: "ride.pinned") ?? "").split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+    }
+
+    static func setPinned(_ ids: [UUID]) {
+        UserDefaults.standard.set(ids.map(\.uuidString).joined(separator: ","), forKey: "ride.pinned")
     }
 
     static func visibleSections(order: String, hidden: String) -> [String] {
         let h = Set(hidden.split(separator: ",").map(String.init))
         return ordered(order, all: sections).filter { !h.contains($0) }
+    }
+}
+
+/// Signals the rider pinned from All signals, as tiles on the speed page.
+private struct PinnedSignals: View {
+    @EnvironmentObject var signals: SignalStore
+    @AppStorage("ride.pinned") private var pinned = ""
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    var body: some View {
+        let ids = RideLayout.pinned()
+        let defs = ids.compactMap { id in signals.signals.first { $0.id == id } }
+        if !defs.isEmpty {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(defs) { def in
+                    SignalTile(def: def)
+                        .contextMenu {
+                            Button {
+                                RideLayout.setPinned(ids.filter { $0 != def.id })
+                                pinned = UserDefaults.standard.string(forKey: "ride.pinned") ?? ""
+                            } label: { Label("Remove from ride screen", systemImage: "pin.slash") }
+                        }
+                }
+            }
+        }
+    }
+}
+
+/// Replaces the speed while parked and idle: a countdown, then a reminder to switch off.
+private struct IdleCountdown: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Button { withAnimation { model.cancelIdle() } } label: {
+            VStack(spacing: 6) {
+                if let c = model.idleCountdown {
+                    Text("\(c)")
+                        .font(.system(size: 120, weight: .heavy, design: .rounded).monospacedDigit())
+                        .contentTransition(.numericText(countsDown: true))
+                    Text("Bike idle · tap to keep it on").font(.headline)
+                } else {
+                    Image(systemName: "power.circle.fill").font(.system(size: 72, weight: .bold))
+                    Text("Turn the bike off").font(.title2.weight(.heavy))
+                    Text("Parked and idle. Tap to dismiss.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .foregroundStyle(.orange)
+            .frame(maxWidth: .infinity, minHeight: 170)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.idleCountdown.map { "Bike idle, \($0) seconds. Tap to keep it on." } ?? "Turn the bike off. Tap to dismiss.")
     }
 }

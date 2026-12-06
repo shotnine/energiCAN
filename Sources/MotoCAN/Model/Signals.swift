@@ -228,6 +228,11 @@ final class SignalStore: ObservableObject {
         return readings[def.id]?.value
     }
 
+    func value(named name: String) -> Double? {
+        guard let def = signals.first(where: { $0.name == name }) else { return nil }
+        return readings[def.id]?.value
+    }
+
     func definition(for role: SignalRole) -> SignalDef? {
         signals.first { $0.role == role }
     }
