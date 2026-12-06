@@ -44,9 +44,21 @@ ELM327-compatible adapter) and works fully offline.
 
 ## Install
 
-**iPhone:** download the latest `.ipa` from [Releases](../../releases) and sideload it (for example
-with [xtool](https://github.com/xtool-org/xtool), AltStore or Sideloadly). With a free Apple ID the
-app must be re-signed every 7 days.
+**iPhone, AltStore or SideStore (recommended):** add this source, then install energiCAN from it.
+Updates show up in the app automatically.
+
+```
+https://raw.githubusercontent.com/shotnine/energiCAN/main/altstore/source.json
+```
+
+In AltStore or SideStore: **Browse → Sources → +**, paste the URL above.
+
+**iPhone, other sideloading:** download the latest `.ipa` from [Releases](../../releases) and
+sideload it (for example with [xtool](https://github.com/xtool-org/xtool) or Sideloadly). With a
+free Apple ID the app must be re-signed every 7 days.
+
+Builds before 1.0.9 used a different bundle ID, so 1.0.9 installs as a separate app: set it up
+again, then delete the old one.
 
 **Android (10 or later):** download the latest `.apk` from [Releases](../../releases), open it and
 allow installing from your browser or file manager when Android asks. Allow **Nearby devices**
@@ -112,10 +124,12 @@ an Xcode `.xip` from Apple to build the iOS SDK (`xtool setup`).
 ```sh
 ./build.sh          # bumps the version, builds a release IPA → xtool/energiCAN-<version>.ipa
 ./build.sh --same   # rebuild without bumping
+./release.sh notes.md   # GitHub release with the IPA + update altstore/source.json
 xtool dev           # build and install on a USB-connected iPhone
 ```
 
-If xtool says the bundle ID is taken, change `bundleID` in `xtool.yml`.
+The bundle ID is `com.shotnine.energican` (in `xtool.yml`); if you build your own copy and xtool
+says it's taken, change `bundleID` there.
 
 ### Android
 
