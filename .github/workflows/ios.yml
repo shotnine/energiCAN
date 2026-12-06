@@ -22,11 +22,16 @@ jobs:
         run: sudo xcode-select -s /Applications/Xcode_26.6.app
       - name: Generate Xcode project
         run: brew install xcodegen && xcodegen generate --spec AppStore/project.yml
+      - name: Read version
+        run: |
+          echo "VER=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Support/Info.plist)" >> "$GITHUB_ENV"
+          echo "BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' Support/Info.plist)" >> "$GITHUB_ENV"
       - name: Build (unsigned compile check)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.upload) }}
         run: |
           xcodebuild build -project AppStore/energiCAN.xcodeproj -scheme energiCAN \
-            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO | tail -40
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" | tail -40
           exit ${PIPESTATUS[0]}
 
       - name: Archive and upload to App Store Connect
@@ -46,7 +51,7 @@ jobs:
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
           xcodebuild archive -project AppStore/energiCAN.xcodeproj -scheme energiCAN \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/energiCAN.xcarchive" \
-            DEVELOPMENT_TEAM="$TEAM_ID" "${AUTH[@]}" | tail -40
+            DEVELOPMENT_TEAM="$TEAM_ID" MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" | tail -40
           /usr/libexec/PlistBuddy -c "Add :teamID string $TEAM_ID" AppStore/ExportOptions.plist
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/energiCAN.xcarchive" \
             -exportOptionsPlist AppStore/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}" | tail -40

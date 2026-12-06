@@ -1,8 +1,13 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct MotoCANApp: App {
     @StateObject private var model = AppModel()
+
+    init() {
+        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +22,7 @@ struct MotoCANApp: App {
                 .environmentObject(model.diagnostics)
                 .environmentObject(model.charging)
                 .environmentObject(model.modes)
+                .environmentObject(model.counters)
                 .preferredColorScheme(.dark)
                 .tint(.green)
         }

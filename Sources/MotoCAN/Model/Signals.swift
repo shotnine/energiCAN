@@ -8,6 +8,7 @@ enum SignalRole: String, Codable, CaseIterable, Identifiable {
     case speed, odometer, chargePower
     case batteryTempLow, cellAvg, cellMinIndex, cellMaxIndex, range, consumption
     case residualEnergy, mainsVoltage
+    case dashSpeed
 
     var id: String { rawValue }
 
@@ -33,6 +34,7 @@ enum SignalRole: String, Codable, CaseIterable, Identifiable {
         case .consumption: "Consumption"
         case .residualEnergy: "Remaining energy"
         case .mainsVoltage: "Mains voltage"
+        case .dashSpeed: "Speed (dashboard)"
         }
     }
 
@@ -50,7 +52,7 @@ enum SignalRole: String, Codable, CaseIterable, Identifiable {
         case .packCurrent: "A"
         case .power, .chargePower: "kW"
         case .batteryTemp, .motorTemp: "°C"
-        case .speed: "km/h"
+        case .speed, .dashSpeed: "km/h"
         case .odometer: "km"
         }
     }

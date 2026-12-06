@@ -14,6 +14,9 @@ final class AppModel: ObservableObject {
     let rides = RideTracker()
     let diagnostics: Diagnostics
     let charging: ChargeController
+    let counters = CounterStore()
+    let blinkerAlerts = BlinkerAlerts()
+    let liveActivity = RideLiveActivity()
 
     /// Peak drive power and peak regen since the stream started (kW, both positive).
     @Published private(set) var peakPowerKW: Double = 0
@@ -129,16 +132,19 @@ final class AppModel: ObservableObject {
     @Published private(set) var standDown = false
     private var keyOn = false
     /// Last time each blinker lamp (or its switch) was seen on. The lamp flashes, and the app
-    /// only samples 0x102 in bursts, so "on" means seen within the last 2 s.
+    /// only samples 0x102 in bursts, so "on" means seen within the last 2.5 s.
     private(set) var leftBlinkTime: TimeInterval = 0
     private(set) var rightBlinkTime: TimeInterval = 0
     enum Blinker { case off, left, right, hazard }
     var blinker: Blinker {
         let now = Date().timeIntervalSince1970
-        let l = now - leftBlinkTime < 2, r = now - rightBlinkTime < 2
+        let l = now - leftBlinkTime < 2.5, r = now - rightBlinkTime < 2.5
         return l && r ? .hazard : l ? .left : r ? .right : .off
     }
     private var blinkerSince: TimeInterval?
+    /// The app's own flasher (0.4 s on / 0.4 s off), shared by the arrows and the clicks.
+    @Published private(set) var blinkLit = true
+    private var blinkPhase = 0
     /// Seconds the current signal has been on, for the "still on?" nudge.
     private(set) var blinkerOnFor: TimeInterval = 0
 
@@ -229,11 +235,22 @@ final class AppModel: ObservableObject {
         }
         rides.tick(powerKW: currentPowerKW, soc: signals.value(for: .soc))
         if needsLockCheck, (currentSpeedKmh ?? 0) > 3 { needsLockCheck = false }
-        if blinker == .off { blinkerSince = nil; blinkerOnFor = 0 } else {
+        let b = blinker
+        var toggled = false
+        if b == .off {
+            blinkerSince = nil; blinkerOnFor = 0; blinkPhase = 0
+            if !blinkLit { blinkLit = true }
+        } else {
             let now = Date().timeIntervalSince1970
-            if blinkerSince == nil { blinkerSince = now }
+            if blinkerSince == nil { blinkerSince = now; blinkLit = true; toggled = true }
             blinkerOnFor = now - blinkerSince!
+            blinkPhase += 1
+            if blinkPhase % 2 == 0 { blinkLit.toggle(); toggled = true }
         }
+        blinkerAlerts.update(blinker: b, onFor: blinkerOnFor, speedKmh: currentSpeedKmh,
+                             toggled: toggled, lit: blinkLit, dt: 0.2, demo: demo != nil)
+        if demo == nil, let odo = signals.value(for: .odometer) { counters.observe(odo: odo) }
+        liveActivity.update(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc
             trip.tick(odo: signals.value(for: .odometer), powerKW: currentPowerKW, speedKmh: currentSpeedKmh,
@@ -246,8 +263,40 @@ final class AppModel: ObservableObject {
     /// The last ~10 minutes of riding, for the conservative range estimate.
     private(set) var recent = RecentRiding()
 
+    /// "dash" (the speedometer's own value from 0x104, read together with the turn signals)
+    /// or "wheel" (ABS rear wheel, 0x0A0, ~1 % of GPS).
+    var speedSource: String { UserDefaults.standard.string(forKey: "speedSource") ?? "dash" }
+
     var currentSpeedKmh: Double? {
-        signals.value(for: .speed) ?? (rides.active != nil ? rides.currentSpeedKmh : nil)
+        let bus = speedSource == "dash"
+            ? signals.value(for: .dashSpeed) ?? signals.value(for: .speed)
+            : signals.value(for: .speed) ?? signals.value(for: .dashSpeed)
+        return bus ?? (rides.active != nil ? rides.currentSpeedKmh : nil)
+    }
+
+    /// The range the dashboard shows: the bike's own figure, or the app's conservative
+    /// estimate when that option is on. km.
+    var displayRangeKm: Double? {
+        let d = UserDefaults.standard
+        guard d.bool(forKey: "range.conservative") else { return signals.value(for: .range) }
+        guard let e = remainingKWh else { return nil }
+        let fixed = d.object(forKey: "range.speedKmh") as? Double ?? 110
+        let speed = (d.string(forKey: "range.basis") ?? "recent") == "fixed" ? fixed : (recent.avgMovingSpeedKmh ?? fixed)
+        return RangeEstimator.estimate(.init(energyKWh: e, speedKmh: speed, measuredWhPerKm: recent.whPerKm,
+                                             reservePct: d.object(forKey: "range.reserve") as? Double ?? 10))?.km
+    }
+
+    /// Range if ridden from now at a steady speed: the speed model, scaled to how this
+    /// rider and bike have actually been using energy lately (within ±40 %). km.
+    func rangeKm(atSpeedKmh v: Double) -> Double? {
+        guard let e = remainingKWh, v > 0 else { return nil }
+        var factor = 1.0
+        if let measured = recent.whPerKm, let avg = recent.avgMovingSpeedKmh, avg > 20 {
+            factor = min(1.4, max(0.6, measured / RangeEstimator.modelWhPerKm(speedKmh: avg)))
+        }
+        let reserve = UserDefaults.standard.object(forKey: "range.reserve") as? Double ?? 10
+        let wh = RangeEstimator.modelWhPerKm(speedKmh: v) * factor
+        return e * 1000 * max(0, 1 - reserve / 100) / wh
     }
 
     /// Energy left in the pack: the bike's own figure, or capacity × state of charge.
@@ -272,13 +321,45 @@ final class AppModel: ObservableObject {
     /// Streams just the IDs the dashboard needs, cycling through small filter
     /// groups. Groups carrying the hero numbers (charge, power, speed) are visited
     /// between every other group so they stay fresh.
+    ///
+    /// While riding, the speedometer (0x104) and turn signals (0x102) share one filter
+    /// (it passes 0x100/102/104/106) that is visited between every other group, so speed
+    /// and the arrows update together, about every 1.5 s instead of every 4–6 s.
     func startDashboardStream() async throws {
         stopDemo()
-        let groups = CANFilter.groups(for: signals.mappedIDs + ChargeController.streamIDs + [0x109, 0x102, 0x101, 0x02C])
-        guard !groups.isEmpty else { return }
+        let allIDs = signals.mappedIDs + ChargeController.streamIDs + [0x109, 0x102, 0x101, 0x02C]
         // While charging, keep the charge-session frames fresh instead of speed.
         let chargingNow = charging.state.session == .ac || charging.state.session == .dc
         streamedForCharging = chargingNow
+        streamedSpeedSource = speedSource
+        if !chargingNow {
+            let fastIDs: [UInt32] = speedSource == "dash" && signals.definition(for: .dashSpeed) != nil
+                ? [0x102, 0x104] : [0x102]
+            let fast = CANFilter.covering(ids: fastIDs)
+            let groups = CANFilter.groups(for: allIDs.filter { !fast.passes($0) })
+            var heroIDs = Set(signals.signals.filter {
+                [.soc, .power, .packVoltage, .packCurrent, .speed].contains($0.role)
+                    && !(speedSource == "dash" && $0.role == .speed)
+            }.compactMap(\.numericID))
+            heroIDs.insert(0x109)
+            let hero = groups.filter { g in heroIDs.contains { g.passes($0) } }
+            let other = groups.filter { g in !heroIDs.contains { g.passes($0) } }
+            var slow: [(filter: CANFilter, dwell: Double)] = []
+            if hero.isEmpty || other.isEmpty {
+                slow = groups.map { ($0, 0.7) }
+            } else {
+                for o in other { slow += hero.map { ($0, 0.5) } + [(o, 0.8)] }
+            }
+            var schedule: [(filter: CANFilter, dwell: Double)] = []
+            for s in slow { schedule += [(fast, 0.7), s] }
+            if schedule.isEmpty { schedule = [(fast, 0.7)] }
+            try await elm.startMonitor(schedule: schedule)
+            dashboardStreaming = true
+            lastMonitoringSeen = Date().timeIntervalSince1970
+            return
+        }
+        let groups = CANFilter.groups(for: allIDs)
+        guard !groups.isEmpty else { return }
         let heroRoles: Set<SignalRole> = chargingNow
             ? [.soc, .power, .packVoltage, .packCurrent]
             : [.soc, .power, .packVoltage, .packCurrent, .speed]
@@ -301,6 +382,7 @@ final class AppModel: ObservableObject {
     /// filters. The UI shows this rather than the adapter's moment-to-moment state.
     @Published private(set) var dashboardStreaming = false
     private var streamedForCharging = false
+    private var streamedSpeedSource = ""
     private var lastMonitoringSeen: TimeInterval = 0
     private var lastAutoRestart: TimeInterval = 0
 
@@ -314,7 +396,7 @@ final class AppModel: ObservableObject {
         guard !charging.busy, now - lastAutoRestart > 10 else { return }
         let chargingNow = charging.state.session == .ac || charging.state.session == .dc
         let dropped = now - lastMonitoringSeen > 5
-        if chargingNow != streamedForCharging || dropped {
+        if chargingNow != streamedForCharging || dropped || (!chargingNow && speedSource != streamedSpeedSource) {
             lastAutoRestart = now
             Task { try? await self.startDashboardStream() }
         }

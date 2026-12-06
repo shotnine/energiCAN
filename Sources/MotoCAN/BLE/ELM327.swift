@@ -126,6 +126,10 @@ final class ELM327: ObservableObject {
     private var commandInFlight = false
     private var stoppingMonitor = false
     private var wantMonitor = false
+    /// Raw-frame mode (ATCAF0) is known to be set, and the filter the adapter holds,
+    /// so switching filter groups can skip redundant commands.
+    private var rawFramesSet = false
+    private var adapterFilter: (id: String, mask: String)?
 
     init(transport: BLETransport) {
         self.transport = transport
@@ -137,6 +141,8 @@ final class ELM327: ObservableObject {
             guard let self else { return }
             self.mode = .offline
             self.wantMonitor = false
+            self.rawFramesSet = false
+            self.adapterFilter = nil
             self.finish(.failure(ELMError.notConnected))
         }
     }
@@ -150,6 +156,8 @@ final class ELM327: ObservableObject {
 
     func initialize() async {
         initError = nil
+        rawFramesSet = false
+        adapterFilter = nil
         mode = .busy
         do {
             _ = try? await command("ATZ", timeout: 5)   // reset; slow on clones
@@ -183,6 +191,7 @@ final class ELM327: ObservableObject {
         if mode == .monitoring && !commandInFlight { await stopMonitor() }
         commandInFlight = true
         defer { commandInFlight = false }
+        noteStateChange(cmd)
 
         appendTerminal("> \(cmd)")
         let lines = try await awaitPrompt(timeout: timeout, label: cmd) {
@@ -190,6 +199,17 @@ final class ELM327: ObservableObject {
         }
         lines.forEach { appendTerminal($0) }
         return lines
+    }
+
+    /// Commands that change the CAN formatting or receive filter invalidate what we cached.
+    private func noteStateChange(_ cmd: String) {
+        let c = cmd.uppercased().replacingOccurrences(of: " ", with: "")
+        if c.hasPrefix("ATCAF") { rawFramesSet = c == "ATCAF0" }
+        if c.hasPrefix("ATZ") || c.hasPrefix("ATD") || c.hasPrefix("ATWS") {
+            rawFramesSet = false
+            adapterFilter = nil
+        }
+        if c.hasPrefix("ATCRA") || c.hasPrefix("ATCF") || c.hasPrefix("ATCM") { adapterFilter = nil }
     }
 
     @discardableResult
@@ -266,20 +286,26 @@ final class ELM327: ObservableObject {
     /// Monitors several filter groups in turn, `dwell` seconds each. The adapter can
     /// only hold one filter, and letting everything through overflows BLE.
     func startMonitor(filters: [CANFilter], dwell: Double = 0.7) async throws {
-        guard let first = filters.first else { return }
+        try await startMonitor(schedule: filters.map { ($0, dwell) })
+    }
+
+    /// Monitors filter groups in turn, each for its own number of seconds.
+    func startMonitor(schedule: [(filter: CANFilter, dwell: Double)]) async throws {
+        guard let first = schedule.first else { return }
         rotationTask?.cancel()
         rotationTask = nil
         overflowCount = 0
-        try await monitorOne(first)
-        guard filters.count > 1 else { return }
+        try await monitorOne(first.filter)
+        guard schedule.count > 1 else { return }
         rotationTask = Task { [weak self] in
             var i = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(dwell * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(schedule[i].dwell * 1_000_000_000))
                 guard let self, !Task.isCancelled, self.mode == .monitoring else { return }
-                i = (i + 1) % filters.count
+                i = (i + 1) % schedule.count
+                if schedule[i].filter == self.currentFilter { continue }   // same group twice in a row
                 do {
-                    try await self.monitorOne(filters[i])
+                    try await self.monitorOne(schedule[i].filter)
                 } catch {
                     self.appendTerminal("! \(error.localizedDescription)")
                     return
@@ -292,7 +318,7 @@ final class ELM327: ObservableObject {
 
     private func monitorOne(_ filter: CANFilter) async throws {
         if mode == .monitoring { await endMonitor() }
-        try await expectOK("ATCAF0")       // raw frames, no ISO-TP formatting
+        if !rawFramesSet { try await expectOK("ATCAF0") }   // raw frames, no ISO-TP formatting
         try await applyFilter(filter)
         // Stopped by the user (or a command) while the filter was being set.
         if Task.isCancelled { return }
@@ -327,18 +353,22 @@ final class ELM327: ObservableObject {
     }
 
     private func applyFilter(_ f: CANFilter) async throws {
-        // Clear any previous filters.
-        _ = try? await command("ATCRA")
-        _ = try? await command("ATAR")
-        guard !f.isEmpty else { return }
-        let id = f.id.trimmingCharacters(in: .whitespaces).uppercased()
-        let mask = f.mask.trimmingCharacters(in: .whitespaces).uppercased()
-        if mask.isEmpty {
-            try await expectOK("ATCRA \(id)")
-        } else {
-            try await expectOK("ATCF \(id)")
-            try await expectOK("ATCM \(mask)")
+        guard !f.isEmpty else {
+            // Pass everything.
+            _ = try? await command("ATCRA")
+            _ = try? await command("ATAR")
+            adapterFilter = nil
+            return
         }
+        // Every filter, exact or masked, is a filter + mask pair (an exact ID is mask 7FF), so a
+        // switch is two commands and needs no clearing first. Skipped if the adapter already has it.
+        let id = f.id.trimmingCharacters(in: .whitespaces).uppercased()
+        var mask = f.mask.trimmingCharacters(in: .whitespaces).uppercased()
+        if mask.isEmpty { mask = "7FF" }
+        if let a = adapterFilter, a.id == id, a.mask == mask { return }
+        try await expectOK("ATCF \(id)")
+        try await expectOK("ATCM \(mask)")
+        adapterFilter = (id, mask)
     }
 
     // MARK: - Receive path

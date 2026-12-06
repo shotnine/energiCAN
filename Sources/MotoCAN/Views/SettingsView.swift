@@ -55,6 +55,28 @@ struct SettingsView: View {
     @AppStorage("range.basis") private var rangeBasis = "recent"
     @AppStorage("range.speedKmh") private var fixedKmh = 110.0
     @AppStorage("range.reserve") private var reserve = 10.0
+    @AppStorage("range.atSpeeds") private var atSpeeds = false
+    @AppStorage("range.atSpeed1") private var atSpeed1 = 60.0
+    @AppStorage("range.atSpeed2") private var atSpeed2 = 90.0
+    @AppStorage("range.atSpeed3") private var atSpeed3 = 120.0
+    @AppStorage("ride.countersPage") private var countersPage = true
+    @AppStorage("speedSource") private var speedSource = "dash"
+    @AppStorage("blinker.flash") private var blinkFlash = true
+    @AppStorage("blinker.edge") private var blinkEdge = false
+    @AppStorage("blinker.click") private var blinkClick = false
+    @AppStorage("blinker.clickVolume") private var clickVolume = 0.6
+    @AppStorage("blinker.nagVisual") private var nagVisual = true
+    @AppStorage("blinker.nagAudio") private var nagAudio = false
+    @AppStorage("blinker.nagSeconds") private var nagSeconds = 20.0
+    @AppStorage("blinker.turnAlarm") private var turnAlarm = false
+    @AppStorage("blinker.turnSeconds") private var turnSeconds = 3.0
+    @AppStorage("charge.skipConfirm") private var skipConfirm = false
+    @AppStorage("liveActivity.enabled") private var liveActivity = false
+    @AppStorage("liveActivity.energy") private var liveEnergy = true
+
+    private func speedLabel(_ kmh: Double) -> String {
+        useMiles ? String(format: "%.0f mph", kmh / 1.609344) : String(format: "%.0f km/h", kmh)
+    }
 
     var body: some View {
         NavigationStack {
@@ -93,6 +115,11 @@ struct SettingsView: View {
                 Section {
                     Toggle("Trip page (swipe left)", isOn: $tripPage)
                     Toggle("Tilt page (swipe left)", isOn: $tiltPage)
+                    Toggle("Trip counters page (swipe left)", isOn: $countersPage)
+                    Picker("Speed from", selection: $speedSource) {
+                        Text("Speedometer (faster)").tag("dash")
+                        Text("Rear wheel (accurate)").tag("wheel")
+                    }
                     Picker("Throttle % on speed", selection: $throttleCorner) {
                         Text("Off").tag("off")
                         Text("Top left").tag("topLeading")
@@ -101,7 +128,6 @@ struct SettingsView: View {
                         Text("Bottom right").tag("bottomTrailing")
                     }
                     Toggle("Disc lock reminder", isOn: $lockReminder)
-                    Toggle("Turn signal and hazard arrows", isOn: $showBlinkers)
                     Toggle("Kickstand warning", isOn: $showStand)
                     Toggle("Go indicator", isOn: $showGo)
                     Toggle("Reverse / creep indicator", isOn: $showParkAssist)
@@ -112,7 +138,38 @@ struct SettingsView: View {
                 } header: {
                     Text("Ride screen")
                 } footer: {
-                    Text("Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                    Text("Speed from the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The rear wheel sensor is within about 1 % of GPS but updates less often. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                }
+                Section {
+                    Toggle("Turn signal and hazard arrows", isOn: $showBlinkers)
+                    if showBlinkers {
+                        Toggle("Flash the arrows", isOn: $blinkFlash)
+                        Toggle("Flash the screen edge too", isOn: $blinkEdge)
+                    }
+                    Toggle("Clicking sound", isOn: $blinkClick)
+                    if blinkClick {
+                        HStack {
+                            Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                            Slider(value: $clickVolume, in: 0.1...1) { editing in
+                                if !editing { model.blinkerAlerts.preview(.tick) }
+                            }
+                            Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                        }
+                    }
+                    Stepper(String(format: "Left on: after %.0f s", nagSeconds), value: $nagSeconds, in: 5...120, step: 5)
+                    Toggle("Left on: orange arrows", isOn: $nagVisual)
+                    Toggle("Left on: alarm sound", isOn: $nagAudio)
+                    Toggle("Alarm when the turn is finished", isOn: $turnAlarm)
+                    if turnAlarm {
+                        Stepper(String(format: "Straight for %.0f s", turnSeconds), value: $turnSeconds, in: 1...15)
+                    }
+                    if nagAudio || turnAlarm {
+                        Button("Play the alarm") { model.blinkerAlerts.preview(.alarm) }
+                    }
+                } header: {
+                    Text("Turn signals")
+                } footer: {
+                    Text("\"Left on\" counts while riding above 15 km/h; hazards never trigger it. \"Turn finished\" uses the phone's gyro: after a real turn (45° or more, so not lane changes), if you've then gone straight for the set time with the signal still on, it sounds the alarm. The phone needs to be mounted on the bike. Sounds play over music and through a connected helmet headset. The bike only reports its signals in bursts, so sound and arrows can lag the real lamp by up to a second or two.")
                 }
                 Section {
                     Picker("Range shown", selection: $conservative) {
@@ -130,12 +187,33 @@ struct SettingsView: View {
                                 value: $fixedKmh, in: 40...180, step: useMiles ? 8.04672 : 10)
                         Stepper(String(format: "Keep in reserve: %.0f %%", reserve), value: $reserve, in: 0...30, step: 5)
                     }
+                    Toggle("Range at set speeds", isOn: $atSpeeds)
+                    if atSpeeds {
+                        let step = useMiles ? 8.04672 : 10
+                        Stepper("Speed 1: \(speedLabel(atSpeed1))", value: $atSpeed1, in: 30...200, step: step)
+                        Stepper("Speed 2: \(speedLabel(atSpeed2))", value: $atSpeed2, in: 30...200, step: step)
+                        Stepper("Speed 3: \(speedLabel(atSpeed3))", value: $atSpeed3, in: 30...200, step: step)
+                    }
                 } header: {
                     Text("Range")
                 } footer: {
-                    Text(conservative
+                    Text((conservative
                          ? "Range from the energy left, minus the reserve, at the chosen speed. Consumption comes from a speed model with 10 % padding, or your last 10 minutes of riding if that was worse. \"Recent riding speed\" uses your average moving speed over the last 10 minutes."
                          : "Shows the range the bike's dash calculates.")
+                    + (atSpeeds ? " Range at set speeds shows, under the range, how far you'd get riding steadily at each speed from now: a speed model adjusted to your recent consumption, minus the reserve." : ""))
+                }
+                if RideLiveActivity.supported {
+                    Section {
+                        Toggle("Range on Lock Screen", isOn: $liveActivity)
+                        if liveActivity {
+                            Toggle("Show energy left (kWh)", isOn: $liveEnergy)
+                        }
+                    } header: {
+                        Text("Live Activity")
+                    } footer: {
+                        Text("Shows range and charge on the Lock Screen and in the Dynamic Island while the app is connected. It updates when a number changes, at most every 5 seconds, and goes away 3 minutes after the bike stops reporting.")
+                    }
+                    .onChange(of: liveActivity) { _, on in if !on { model.liveActivity.end() } }
                 }
                 Section("Data") {
                     NavigationLink {
@@ -149,13 +227,16 @@ struct SettingsView: View {
                     Toggle("Charging controls", isOn: guarded($charging.enabled, ack: "ack.chargeControls",
                         title: "Turn on charging controls?",
                         message: "The app will be able to change the charge current, set the charge limit and stop charging. This uses community-researched commands, not an official feature. Use at your own risk."))
+                    if charging.enabled {
+                        Toggle("Ask before each send", isOn: Binding(get: { !skipConfirm }, set: { skipConfirm = !$0 }))
+                    }
                     if FileManager.default.fileExists(atPath: ChargeController.auditURL.path()) {
                         ShareLink(item: ChargeController.auditURL) { Label("Charge command log", systemImage: "doc.text") }
                     }
                 } header: {
                     Text("Charging")
                 } footer: {
-                    Text("Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send asks for confirmation and is logged.")
+                    Text("Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks.")
                 }
                 Section {
                     if let demo = model.demo {

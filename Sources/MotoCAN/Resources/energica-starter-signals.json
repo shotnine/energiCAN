@@ -429,7 +429,7 @@
       "offset": 0,
       "unit": "km/h",
       "decimals": 0,
-      "role": "none",
+      "role": "dashSpeed",
       "verified": false,
       "notes": "Driveline speed; reads ~3.5% above GPS.",
       "bitShift": 0,

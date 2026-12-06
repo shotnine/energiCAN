@@ -341,6 +341,34 @@ private struct RangeRow: View {
     }
 }
 
+/// "Range at 60 · 90 · 120": how far the energy left goes at steady speeds (optional).
+private struct RangeAtSpeeds: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var signals: SignalStore
+    @AppStorage("useMiles") private var useMiles = false
+    @AppStorage("range.atSpeeds") private var enabled = false
+    @AppStorage("range.atSpeed1") private var s1 = 60.0
+    @AppStorage("range.atSpeed2") private var s2 = 90.0
+    @AppStorage("range.atSpeed3") private var s3 = 120.0
+
+    var body: some View {
+        if enabled {
+            let _ = signals.readings.count   // refresh with new data
+            HStack {
+                ForEach(Array(Set([s1, s2, s3])).sorted(), id: \.self) { v in
+                    Stat(title: "at " + (useMiles ? String(format: "%.0f mph", v / 1.609344) : String(format: "%.0f km/h", v)),
+                         value: model.rangeKm(atSpeedKmh: v).map {
+                             useMiles ? String(format: "%.0f mi", $0 / 1.609344) : String(format: "%.0f km", $0)
+                         } ?? "–",
+                         onTap: { useMiles.toggle() })
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Range at set speeds")
+        }
+    }
+}
+
 // MARK: - Ride view
 
 private struct RideDash: View {
@@ -359,10 +387,13 @@ private struct RideDash: View {
     @AppStorage("ride.tiltPage") private var tiltPage = true
     @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
     @AppStorage("ride.showBlinkers") private var showBlinkers = true
+    @AppStorage("ride.countersPage") private var countersPage = true
+    @AppStorage("blinker.edge") private var blinkEdge = false
+    @EnvironmentObject var counters: CounterStore
     @State private var page = 0
 
     private var pages: [String] {
-        ["speed"] + (tripPage ? ["trip"] : []) + (tiltPage ? ["tilt"] : [])
+        ["speed"] + (tripPage ? ["trip"] : []) + (countersPage ? ["counters"] : []) + (tiltPage ? ["tilt"] : [])
     }
 
     var body: some View {
@@ -383,11 +414,27 @@ private struct RideDash: View {
                 switch current {
                 case "trip": TripPage().transition(.push(from: .trailing))
                 case "tilt": TiltPage().transition(.push(from: .trailing))
+                case "counters": CountersPage().transition(.push(from: .trailing))
                 default: speedPage
                 }
             }
             .id(current)
         }
+        .overlay(alignment: .top) {
+            if let msg = counters.dueMessage {
+                Button { withAnimation { counters.dueMessage = nil } } label: {
+                    Label(msg, systemImage: "bell.badge.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Color.yellow, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityHint("Dismisses the reminder")
+            }
+        }
+        .background { if showBlinkers && blinkEdge { EdgeFlash() } }
         .contentShape(Rectangle())
         .simultaneousGesture(
             DragGesture(minimumDistance: 30).onEnded { v in
@@ -478,6 +525,7 @@ private struct RideDash: View {
                 .padding(.top, 10)
             }
             RangeRow()
+            RangeAtSpeeds()
             BatteryBar(soc: signals.value(for: .soc))
             CellPanel()
         }
@@ -546,29 +594,54 @@ private struct RideDash: View {
     }
 }
 
-/// Turn-signal arrows either side of the speed, flashing like the dash's.
-/// They turn orange and grow after 20 s riding with a signal on, in case it was forgotten.
-private struct BlinkerArrows: View {
+/// A glow down the side of the screen on the signalling side, for peripheral vision.
+private struct EdgeFlash: View {
     @EnvironmentObject var model: AppModel
-    @State private var lit = true
+    @AppStorage("blinker.flash") private var flash = true
 
     var body: some View {
         let b = model.blinker
-        let forgotten = b != .hazard && model.blinkerOnFor > 20 && (model.currentSpeedKmh ?? 0) > 15
+        let on = b != .off && (model.blinkLit || !flash)
+        let color: Color = b == .hazard || model.blinkerAlerts.nagging ? .orange : .green
+        HStack {
+            glow(color, from: .leading).opacity(on && (b == .left || b == .hazard) ? 0.55 : 0)
+            Spacer()
+            glow(color, from: .trailing).opacity(on && (b == .right || b == .hazard) ? 0.55 : 0)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func glow(_ c: Color, from edge: UnitPoint) -> some View {
+        LinearGradient(colors: [c, c.opacity(0)], startPoint: edge, endPoint: edge == .leading ? .trailing : .leading)
+            .frame(width: 34)
+    }
+}
+
+/// Turn-signal arrows either side of the speed, flashing in step with the click sound.
+/// They turn orange and grow when the signal looks forgotten (see Turn signals in Settings).
+private struct BlinkerArrows: View {
+    @EnvironmentObject var model: AppModel
+    @AppStorage("blinker.flash") private var flash = true
+
+    var body: some View {
+        let b = model.blinker
+        let lit = model.blinkLit || !flash
+        let forgotten = b != .hazard && model.blinkerAlerts.nagging && model.blinkerAlerts.nagVisual
         let color: Color = b == .hazard || forgotten ? .orange : .green
         HStack {
-            arrow("arrowtriangle.left.fill", on: b == .left || b == .hazard, color: color, big: forgotten)
+            arrow("arrowtriangle.left.fill", on: b == .left || b == .hazard, color: color, big: forgotten, lit: lit)
             Spacer()
-            arrow("arrowtriangle.right.fill", on: b == .right || b == .hazard, color: color, big: forgotten)
+            arrow("arrowtriangle.right.fill", on: b == .right || b == .hazard, color: color, big: forgotten, lit: lit)
         }
         .padding(.horizontal, 2)
-        .onReceive(Timer.publish(every: 0.4, on: .main, in: .common).autoconnect()) { _ in lit.toggle() }
         .accessibilityElement()
         .accessibilityLabel(b == .hazard ? "Hazard lights on" : b == .left ? "Left signal on" : b == .right ? "Right signal on" : "")
         .accessibilityHidden(b == .off)
     }
 
-    private func arrow(_ name: String, on: Bool, color: Color, big: Bool) -> some View {
+    private func arrow(_ name: String, on: Bool, color: Color, big: Bool, lit: Bool) -> some View {
         Image(systemName: name)
             .font(.system(size: big ? 44 : 32, weight: .bold))
             .foregroundStyle(color)
@@ -893,7 +966,7 @@ private struct ChargeDash: View {
     }
 }
 
-/// AC / DC current, charge limit, and stop. Every send asks for confirmation.
+/// AC / DC current, charge limit, and stop. Sends ask for confirmation unless turned off in Settings.
 private struct ChargeControls: View {
     @EnvironmentObject var signals: SignalStore
     @EnvironmentObject var charging: ChargeController
@@ -905,6 +978,12 @@ private struct ChargeControls: View {
     @State private var edited: Set<String> = []
     @State private var pending: Pending?
     @State private var stopArmed = false
+    @AppStorage("charge.skipConfirm") private var skipConfirm = false
+
+    /// Asks first, unless the rider turned confirmations off (stopping always asks).
+    private func ask(_ p: Pending) {
+        if skipConfirm && !p.isStop { Task { await perform(p) } } else { pending = p }
+    }
 
     enum Pending: Identifiable {
         case ac(Int), dc(Int), soc(Int), stop
@@ -935,13 +1014,13 @@ private struct ChargeControls: View {
                     range: 1...charging.acCeiling,
                     active: s.session == .ac,
                     detail: acDetail(s)
-                ) { pending = .ac(ac) }
+                ) { ask(.ac(ac)) }
                 currentControl(
                     title: "DC", value: $dc, key: "dc", step: 5,
                     range: 5...max(5, charging.dcCeiling ?? 75),
                     active: s.session == .dc && charging.dcCeiling != nil,
                     detail: dcDetail(s)
-                ) { pending = .dc(dc) }
+                ) { ask(.dc(dc)) }
             }
 
             Divider().overlay(Color.white.opacity(0.15))
@@ -959,7 +1038,7 @@ private struct ChargeControls: View {
                 Button("Read") { Task { await charging.readSocLimit() } }
                     .buttonStyle(.bordered)
                 Spacer()
-                Button("Apply limit") { pending = .soc(soc) }
+                Button("Apply limit") { ask(.soc(soc)) }
                     .buttonStyle(.borderedProminent)
                     .disabled(!canSetSocLimit || s.socLimitPct == soc)
             }

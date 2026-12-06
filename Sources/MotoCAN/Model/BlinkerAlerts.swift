@@ -1,0 +1,166 @@
+import Foundation
+import AVFoundation
+import CoreMotion
+
+/// Turn-signal relay clicks and the "signal still on?" alarms.
+///
+/// Two alarms, each optional:
+///  - left on: the signal has been on for N seconds while riding;
+///  - turn finished: the phone's gyro saw a real turn (≥ 45° of heading change) and the bike
+///    has then gone straight for N seconds with the signal still on. Lane changes don't count.
+/// The phone can be mounted at any angle: the yaw rate is the rotation around gravity.
+/// Sounds mix with music and play through a connected helmet headset.
+@MainActor
+final class BlinkerAlerts {
+    // MARK: Settings (read live, so changes in Settings apply at once)
+
+    private var d: UserDefaults { .standard }
+    private func bool(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
+    private func num(_ k: String, _ def: Double) -> Double { d.object(forKey: k) as? Double ?? def }
+
+    var clicksOn: Bool { bool("blinker.click", false) }
+    var clickVolume: Float { Float(num("blinker.clickVolume", 0.6)) }
+    var nagVisual: Bool { bool("blinker.nagVisual", true) }
+    var nagAudio: Bool { bool("blinker.nagAudio", false) }
+    var nagSeconds: Double { num("blinker.nagSeconds", 20) }
+    var turnAlarmOn: Bool { bool("blinker.turnAlarm", false) }
+    var turnSeconds: Double { num("blinker.turnSeconds", 3) }
+
+    // MARK: State shown by the ride screen
+
+    /// The signal looks forgotten (either alarm condition), for the orange arrows.
+    private(set) var nagging = false
+
+    private var lastAlarm: TimeInterval = 0
+    private var side: AppModel.Blinker = .off
+    private var headingChange = 0.0      // degrees since the signal came on
+    private var turned = false
+    private var straightSince: TimeInterval?
+
+    // MARK: Per-tick update from AppModel
+
+    /// `toggled` is true on each flash edge (the app's own 0.4 s flasher), `lit` its new phase.
+    func update(blinker: AppModel.Blinker, onFor: TimeInterval, speedKmh: Double?,
+                toggled: Bool, lit: Bool, dt: Double, demo: Bool) {
+        if toggled && blinker != .off && clicksOn { play(lit ? .tick : .tock) }
+
+        if blinker != side {
+            side = blinker
+            headingChange = 0
+            turned = false
+            straightSince = nil
+            nagging = false
+        }
+        let turning = blinker == .left || blinker == .right   // hazards are deliberate
+        updateMotion(active: turning && turnAlarmOn)
+        guard turning else { nagging = false; return }
+
+        let now = Date().timeIntervalSince1970
+        let speed = speedKmh ?? 0
+
+        // Left on for too long while riding.
+        let leftOn = onFor > nagSeconds && speed > 15
+
+        // Turn finished but the signal is still on.
+        var turnDone = false
+        if turnAlarmOn, let yaw = yawRateDeg() {
+            headingChange += yaw * dt
+            if abs(headingChange) >= 45 { turned = true }
+            if turned && abs(yaw) < 6 && (speedKmh == nil || speed > 8) {
+                if straightSince == nil { straightSince = now }
+                turnDone = now - straightSince! >= turnSeconds
+            } else {
+                straightSince = nil
+            }
+        }
+
+        nagging = leftOn || turnDone
+        let wantsSound = (leftOn && nagAudio) || turnDone
+        if wantsSound && now - lastAlarm > 6 {
+            lastAlarm = now
+            play(.alarm)
+        }
+    }
+
+    // MARK: Gyro
+
+    private let motion = CMMotionManager()
+
+    private func updateMotion(active: Bool) {
+        if active, !motion.isDeviceMotionActive, motion.isDeviceMotionAvailable {
+            motion.deviceMotionUpdateInterval = 0.05
+            motion.startDeviceMotionUpdates()
+        } else if !active, motion.isDeviceMotionActive {
+            motion.stopDeviceMotionUpdates()
+        }
+    }
+
+    /// Rotation around the vertical, degrees per second (+ = turning left).
+    private func yawRateDeg() -> Double? {
+        guard let m = motion.deviceMotion else { return nil }
+        let g = m.gravity, r = m.rotationRate
+        let len = max(0.1, (g.x * g.x + g.y * g.y + g.z * g.z).squareRoot())
+        return -(r.x * g.x + r.y * g.y + r.z * g.z) / len * 180 / .pi
+    }
+
+    // MARK: Sound
+
+    enum Sound { case tick, tock, alarm }
+
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private var buffers: [Sound: AVAudioPCMBuffer] = [:]
+    private var ready = false
+
+    /// Plays a sample sound from Settings.
+    func preview(_ s: Sound) { play(s) }
+
+    private func play(_ s: Sound) {
+        setUp()
+        guard let b = buffers[s] else { return }
+        if !engine.isRunning { try? engine.start() }
+        guard engine.isRunning else { return }
+        player.volume = s == .alarm ? 1 : clickVolume
+        player.scheduleBuffer(b, at: nil, options: [], completionHandler: nil)
+        if !player.isPlaying { player.play() }
+    }
+
+    private func setUp() {
+        guard !ready else { return }
+        ready = true
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, options: [.mixWithOthers])
+        try? session.setActive(true)
+        guard let fmt = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) else { return }
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: fmt)
+        try? engine.start()
+        buffers[.tick] = Self.click(fmt, freq: 2_600)
+        buffers[.tock] = Self.click(fmt, freq: 1_700)
+        buffers[.alarm] = Self.beeps(fmt)
+    }
+
+    /// A relay-like click: a short, fast-decaying tone.
+    private static func click(_ fmt: AVAudioFormat, freq: Double) -> AVAudioPCMBuffer? {
+        render(fmt, seconds: 0.03) { t in sin(2 * .pi * freq * t) * exp(-t * 220) * 0.9 }
+    }
+
+    /// Three rising beeps.
+    private static func beeps(_ fmt: AVAudioFormat) -> AVAudioPCMBuffer? {
+        render(fmt, seconds: 0.62) { t in
+            let slot = Int(t / 0.2), local = t - Double(slot) * 0.2
+            guard local < 0.13 else { return 0 }
+            let f = [988.0, 1_319, 1_760][min(slot, 2)]
+            let env = min(1, local / 0.01) * min(1, (0.13 - local) / 0.02)
+            return sin(2 * .pi * f * t) * env * 0.8
+        }
+    }
+
+    private static func render(_ fmt: AVAudioFormat, seconds: Double, _ f: (Double) -> Double) -> AVAudioPCMBuffer? {
+        let n = AVAudioFrameCount(fmt.sampleRate * seconds)
+        guard let b = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: n), let p = b.floatChannelData?[0] else { return nil }
+        b.frameLength = n
+        for i in 0..<Int(n) { p[i] = Float(f(Double(i) / fmt.sampleRate)) }
+        return b
+    }
+}
