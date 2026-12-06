@@ -15,6 +15,7 @@ final class AppModel: ObservableObject {
     let diagnostics: Diagnostics
     let charging: ChargeController
     let counters = CounterStore()
+    let batteryAlerts = BatteryAlertStore()
     let blinkerAlerts = BlinkerAlerts()
     let liveActivity = RideLiveActivity()
 
@@ -224,7 +225,11 @@ final class AppModel: ObservableObject {
         recorder.flush()
         charging.publish()
         superviseStream()
-        UIApplication.shared.isIdleTimerDisabled = charging.wantsScreenOn
+        UIApplication.shared.isIdleTimerDisabled = charging.wantsScreenOn || keepScreenOn
+        do {
+            let s = charging.state.session
+            batteryAlerts.evaluate(soc: signals.value(for: .soc), charging: s == .ac || s == .dc, model: self)
+        }
         if charging.plan.enabled {
             let soc = signals.value(for: .soc)
             Task { await self.charging.evaluateAssist(soc: soc) }
@@ -258,6 +263,15 @@ final class AppModel: ObservableObject {
             if demo == nil, Date().timeIntervalSince1970 - lastTripSave > 15 { saveTrip() }
         }
         recent.add(speedKmh: currentSpeedKmh, powerKW: currentPowerKW)
+    }
+
+    /// "always" (default), "connected" (dongle connected or demo running) or "off".
+    private var keepScreenOn: Bool {
+        switch UserDefaults.standard.string(forKey: "screen.keepOn") ?? "always" {
+        case "off": false
+        case "connected": transport.isReady || demo != nil
+        default: true
+        }
     }
 
     /// The last ~10 minutes of riding, for the conservative range estimate.

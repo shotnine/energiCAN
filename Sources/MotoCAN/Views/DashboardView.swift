@@ -12,6 +12,7 @@ struct DashboardView: View {
     @EnvironmentObject var charging: ChargeController
     @State private var mode: Mode = .ride
     @State private var userPickedMode = false
+    @AppStorage("autoChargeView") private var autoCharge = true
     @State private var error: String?
 
     var body: some View {
@@ -52,9 +53,16 @@ struct DashboardView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { ConnectionButton() } }
             .onChange(of: charging.state.session) { _, s in
-                // Follow the bike: plugged in → Charge view, unless the rider picked one.
-                guard !userPickedMode else { return }
+                // Follow the bike: plugged in → Charge view, unplugged → Ride. A new plug-in
+                // or unplug overrides an earlier manual pick.
+                guard autoCharge else { return }
+                userPickedMode = false
                 mode = (s == .ac || s == .dc) ? .charge : .ride
+            }
+            .onAppear {
+                guard autoCharge, !userPickedMode else { return }
+                let s = charging.state.session
+                if s == .ac || s == .dc { mode = .charge }
             }
         }
     }
@@ -389,11 +397,16 @@ private struct RideDash: View {
     @AppStorage("ride.showBlinkers") private var showBlinkers = true
     @AppStorage("ride.countersPage") private var countersPage = true
     @AppStorage("blinker.edge") private var blinkEdge = false
+    @AppStorage("ride.layout") private var layoutOrder = ""
+    @AppStorage("ride.layoutHidden") private var layoutHidden = ""
+    @AppStorage("ride.pageOrder") private var pageOrder = ""
     @EnvironmentObject var counters: CounterStore
+    @EnvironmentObject var batteryAlerts: BatteryAlertStore
     @State private var page = 0
 
     private var pages: [String] {
-        ["speed"] + (tripPage ? ["trip"] : []) + (countersPage ? ["counters"] : []) + (tiltPage ? ["tilt"] : [])
+        let on: [String: Bool] = ["trip": tripPage, "counters": countersPage, "tilt": tiltPage]
+        return ["speed"] + RideLayout.ordered(pageOrder, all: RideLayout.pages).filter { on[$0] ?? false }
     }
 
     var body: some View {
@@ -421,8 +434,12 @@ private struct RideDash: View {
             .id(current)
         }
         .overlay(alignment: .top) {
-            if let msg = counters.dueMessage {
-                Button { withAnimation { counters.dueMessage = nil } } label: {
+            if let msg = batteryAlerts.message ?? counters.dueMessage {
+                Button {
+                    withAnimation {
+                        if batteryAlerts.message != nil { batteryAlerts.message = nil } else { counters.dueMessage = nil }
+                    }
+                } label: {
                     Label(msg, systemImage: "bell.badge.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.black)
@@ -450,7 +467,7 @@ private struct RideDash: View {
 
     private var speedPage: some View {
         let power = model.currentPowerKW
-        return VStack(spacing: 22) {
+        return VStack(spacing: 16) {
             VStack(spacing: 0) {
                 ModeStrip()
                 if showParkAssist && model.parkAssist != .off {
@@ -508,26 +525,38 @@ private struct RideDash: View {
                         .onTapGesture { useMiles.toggle() }
                         .accessibilityAddTraits(.isButton).accessibilityHint("Switches between km/h and mph")
                 }
-                HStack(alignment: .lastTextBaseline, spacing: 0) {
-                    powerReadout(power: power).frame(maxWidth: .infinity)
-                    consumptionReadout(power: power).frame(maxWidth: .infinity)
-                }
-                .padding(.vertical, 4)
-                PowerBar(kw: power).padding(.horizontal, 8).padding(.top, 4)
-                HStack {
-                    Stat(title: "Peak", value: String(format: "%.0f kW", model.peakPowerKW), color: Palette.high)
-                    Stat(title: "Peak regen", value: String(format: "%.0f kW", model.peakRegenKW), color: Palette.regen)
-                    Button { model.resetPeaks() } label: {
-                        Image(systemName: "arrow.counterclockwise").foregroundStyle(Palette.dim)
-                    }
-                    .accessibilityLabel("Reset peaks")
-                }
-                .padding(.top, 10)
             }
-            RangeRow()
-            RangeAtSpeeds()
-            BatteryBar(soc: signals.value(for: .soc))
-            CellPanel()
+            ForEach(RideLayout.visibleSections(order: layoutOrder, hidden: layoutHidden), id: \.self) { id in
+                section(id, power: power)
+            }
+        }
+    }
+
+    /// One rearrangeable block of the speed page (Settings → Arrange ride screen).
+    @ViewBuilder
+    private func section(_ id: String, power: Double?) -> some View {
+        switch id {
+        case "power":
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                powerReadout(power: power).frame(maxWidth: .infinity)
+                consumptionReadout(power: power).frame(maxWidth: .infinity)
+            }
+        case "powerBar":
+            PowerBar(kw: power).padding(.horizontal, 8)
+        case "peaks":
+            HStack {
+                Stat(title: "Peak", value: String(format: "%.0f kW", model.peakPowerKW), color: Palette.high)
+                Stat(title: "Peak regen", value: String(format: "%.0f kW", model.peakRegenKW), color: Palette.regen)
+                Button { model.resetPeaks() } label: {
+                    Image(systemName: "arrow.counterclockwise").foregroundStyle(Palette.dim)
+                }
+                .accessibilityLabel("Reset peaks")
+            }
+        case "range": RangeRow()
+        case "rangeAtSpeeds": RangeAtSpeeds()
+        case "battery": BatteryBar(soc: signals.value(for: .soc))
+        case "cells": CellPanel()
+        default: EmptyView()
         }
     }
 
@@ -1327,5 +1356,38 @@ private struct EmptyMapCard: View {
         }
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// Order and visibility of the ride screen's blocks and swipe pages, stored as comma lists.
+enum RideLayout {
+    static let sections = ["power", "powerBar", "peaks", "range", "rangeAtSpeeds", "battery", "cells"]
+    static let pages = ["trip", "counters", "tilt"]
+
+    static func name(_ id: String) -> String {
+        switch id {
+        case "power": "Power and consumption"
+        case "powerBar": "Power bar"
+        case "peaks": "Peak power"
+        case "range": "Range, consumption, odometer"
+        case "rangeAtSpeeds": "Range at set speeds"
+        case "battery": "Battery bar"
+        case "cells": "Cells and temperatures"
+        case "trip": "Trip page"
+        case "counters": "Trip counters page"
+        case "tilt": "Tilt page"
+        default: id
+        }
+    }
+
+    /// Stored order first, then anything new in default order.
+    static func ordered(_ stored: String, all: [String]) -> [String] {
+        let s = stored.split(separator: ",").map(String.init).filter(all.contains)
+        return s + all.filter { !s.contains($0) }
+    }
+
+    static func visibleSections(order: String, hidden: String) -> [String] {
+        let h = Set(hidden.split(separator: ",").map(String.init))
+        return ordered(order, all: sections).filter { !h.contains($0) }
     }
 }

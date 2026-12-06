@@ -73,6 +73,9 @@ struct SettingsView: View {
     @AppStorage("charge.skipConfirm") private var skipConfirm = false
     @AppStorage("liveActivity.enabled") private var liveActivity = false
     @AppStorage("liveActivity.energy") private var liveEnergy = true
+    @AppStorage("screen.keepOn") private var keepOn = "always"
+    @AppStorage("autoChargeView") private var autoChargeView = true
+    @EnvironmentObject var batteryAlerts: BatteryAlertStore
 
     private func speedLabel(_ kmh: Double) -> String {
         useMiles ? String(format: "%.0f mph", kmh / 1.609344) : String(format: "%.0f km/h", kmh)
@@ -83,10 +86,16 @@ struct SettingsView: View {
             Form {
                 Section {
                     Toggle("Go live automatically", isOn: $autoGoLive)
+                    Toggle("Charge view when plugged in", isOn: $autoChargeView)
+                    Picker("Keep screen on", selection: $keepOn) {
+                        Text("Always").tag("always")
+                        Text("While connected").tag("connected")
+                        Text("Off").tag("off")
+                    }
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("Starts the live dashboard as soon as the dongle connects.")
+                    Text("Go live starts the live dashboard as soon as the dongle connects. Charge view switches the Dash tab to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone locking while the app is open.")
                 }
                 Section("Units") {
                     Picker("Distance and speed", selection: $useMiles) {
@@ -113,6 +122,7 @@ struct SettingsView: View {
                          : "Tap the mode and regen buttons on the Ride screen to change them. Only works while the bike is stopped unless you allow it while moving. The app checks the bike actually switched. Changes are logged with the charge commands.")
                 }
                 Section {
+                    NavigationLink("Arrange ride screen") { RideLayoutEditor() }
                     Toggle("Trip page (swipe left)", isOn: $tripPage)
                     Toggle("Tilt page (swipe left)", isOn: $tiltPage)
                     Toggle("Trip counters page (swipe left)", isOn: $countersPage)
@@ -139,6 +149,29 @@ struct SettingsView: View {
                     Text("Ride screen")
                 } footer: {
                     Text("Speed from the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The rear wheel sensor is within about 1 % of GPS but updates less often. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                }
+                Section {
+                    ForEach($batteryAlerts.alerts) { $a in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Stepper("At \(a.pct) %", value: $a.pct, in: 5...95, step: 5)
+                            Picker("Ride mode", selection: $a.rideMap) {
+                                Text("Don't change").tag(Int?.none)
+                                ForEach(RideModes.rideOrder, id: \.self) { i in
+                                    Text(RideModes(rideMap: i).rideName ?? "").tag(Int?.some(i))
+                                }
+                            }
+                            Picker("Regen", selection: $a.regenMap) {
+                                Text("Don't change").tag(Int?.none)
+                                ForEach(0..<4) { i in Text(RideModes(regenMap: i).regenName ?? "").tag(Int?.some(i)) }
+                            }
+                        }
+                    }
+                    .onDelete { batteryAlerts.alerts.remove(atOffsets: $0) }
+                    Button { batteryAlerts.add() } label: { Label("Add battery alert", systemImage: "plus") }
+                } header: {
+                    Text("Battery alerts")
+                } footer: {
+                    Text("A notification when the charge drops to each level (swipe left to delete one). It can also switch ride mode or regen, e.g. to Eco, which needs ride mode controls turned on above. If changes while moving aren't allowed, the switch waits until you stop. Each alert fires once per discharge and resets when you charge.")
                 }
                 Section {
                     Toggle("Turn signal and hazard arrows", isOn: $showBlinkers)
@@ -435,5 +468,62 @@ struct LogsView: View {
     private func size(of url: URL) -> String {
         let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}
+
+/// Drag to reorder the speed page blocks and swipe pages; tick to show or hide blocks.
+struct RideLayoutEditor: View {
+    @AppStorage("ride.layout") private var order = ""
+    @AppStorage("ride.layoutHidden") private var hidden = ""
+    @AppStorage("ride.pageOrder") private var pageOrder = ""
+
+    var body: some View {
+        let hiddenSet = Set(hidden.split(separator: ",").map(String.init))
+        List {
+            Section {
+                ForEach(RideLayout.ordered(order, all: RideLayout.sections), id: \.self) { id in
+                    Button {
+                        var h = hiddenSet
+                        if h.contains(id) { h.remove(id) } else { h.insert(id) }
+                        hidden = h.sorted().joined(separator: ",")
+                    } label: {
+                        HStack {
+                            Image(systemName: hiddenSet.contains(id) ? "circle" : "checkmark.circle.fill")
+                                .foregroundStyle(hiddenSet.contains(id) ? Color.secondary : Color.green)
+                            Text(RideLayout.name(id)).foregroundStyle(.primary)
+                        }
+                    }
+                }
+                .onMove { from, to in
+                    var list = RideLayout.ordered(order, all: RideLayout.sections)
+                    list.move(fromOffsets: from, toOffset: to)
+                    order = list.joined(separator: ",")
+                }
+            } header: {
+                Text("Speed page, below the speed")
+            } footer: {
+                Text("Mode buttons, indicators and the speed always stay at the top.")
+            }
+            Section {
+                ForEach(RideLayout.ordered(pageOrder, all: RideLayout.pages), id: \.self) { id in
+                    Text(RideLayout.name(id))
+                }
+                .onMove { from, to in
+                    var list = RideLayout.ordered(pageOrder, all: RideLayout.pages)
+                    list.move(fromOffsets: from, toOffset: to)
+                    pageOrder = list.joined(separator: ",")
+                }
+            } header: {
+                Text("Swipe pages, after the speed page")
+            } footer: {
+                Text("Turn pages on or off in Settings → Ride screen.")
+            }
+            Section {
+                Button("Reset to default") { order = ""; hidden = ""; pageOrder = "" }
+            }
+        }
+        .environment(\.editMode, .constant(.active))
+        .navigationTitle("Arrange ride screen")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
