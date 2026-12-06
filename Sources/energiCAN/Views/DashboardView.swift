@@ -1509,7 +1509,7 @@ private struct EmptyMapCard: View {
             Divider()
             Text("Or map signals yourself:").font(.subheadline.bold())
             Text("""
-            Energica's CAN messages aren't publicly documented, so MotoCAN learns them from your bike:
+            Energica's CAN messages aren't publicly documented, so energiCAN learns them from your bike:
 
             1. Connect the dongle with the ignition on.
             2. Open **Sniffer** and start monitoring. Bytes that change are highlighted.

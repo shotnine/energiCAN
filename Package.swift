@@ -3,20 +3,20 @@
 import PackageDescription
 
 let package = Package(
-    name: "MotoCAN",
+    name: "energiCAN",
     platforms: [
         .iOS(.v17),
     ],
     products: [
         // xtool bundles this library product into the iOS app.
         .library(
-            name: "MotoCAN",
-            targets: ["MotoCAN"]
+            name: "energiCAN",
+            targets: ["energiCAN"]
         ),
     ],
     targets: [
         .target(
-            name: "MotoCAN",
+            name: "energiCAN",
             resources: [
                 .copy("Resources/energica-starter-signals.json"),
             ]

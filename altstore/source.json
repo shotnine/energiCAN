@@ -1,0 +1,32 @@
+{
+  "name": "energiCAN",
+  "identifier": "com.shotnine.energican.source",
+  "subtitle": "Live dashboard for Energica motorcycles",
+  "description": "energiCAN reads your Energica motorcycle's CAN bus through a Bluetooth OBD dongle (ELM327, e.g. Veepeak OBDCheck BLE+) and shows a live ride and charging dashboard. Unofficial: not made, endorsed or supported by Energica. Use at your own risk.",
+  "iconURL": "https://raw.githubusercontent.com/shotnine/energiCAN/main/Support/AppIcon.png",
+  "website": "https://github.com/shotnine/energiCAN",
+  "tintColor": "#30D158",
+  "featuredApps": ["com.shotnine.energican"],
+  "apps": [
+    {
+      "name": "energiCAN",
+      "bundleIdentifier": "com.shotnine.energican",
+      "developerName": "shotnine",
+      "subtitle": "Live dashboard for Energica motorcycles",
+      "localizedDescription": "A live dashboard for Energica motorcycles over a Bluetooth OBD dongle.\n\n• Ride screen: speed, power, consumption, range (including range at set speeds), battery and cell data, turn-signal arrows with optional click sound and forgotten-signal alarms, tilt and trip pages, named trip counters with reminders, rearrangeable layout.\n• Charging: live charge view, optional charge current / limit / stop controls, balance assist and a cell-spread goal.\n• Battery alerts with optional ride-mode switching, parked-idle reminder, cell-spread records.\n• CAN sniffer, signal mapper, recorder and diagnostics.\n\nUnofficial: not made, endorsed or supported by Energica. Commands to the bike are community-researched and off by default. Use at your own risk.",
+      "iconURL": "https://raw.githubusercontent.com/shotnine/energiCAN/main/Support/AppIcon.png",
+      "tintColor": "#30D158",
+      "category": "utilities",
+      "screenshots": [],
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSBluetoothAlwaysUsageDescription": "energiCAN connects to your Bluetooth OBD dongle to read data from your motorcycle.",
+          "NSLocationWhenInUseUsageDescription": "energiCAN uses GPS to measure ride distance and speed."
+        }
+      }
+    }
+  ],
+  "news": []
+}

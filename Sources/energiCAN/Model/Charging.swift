@@ -7,7 +7,7 @@ import UserNotifications
 /// (docs/can-0x121-charge-command.md, docs/dash-command-0x2c-charge-limit.md):
 ///   0x120 is the dash → VCU request channel; a frame there with bit 7 of b0 set commits.
 ///   0x121 carries the command / the VCU's answer.
-/// These are the only frames MotoCAN ever transmits, and only when the user turns on
+/// These are the only frames energiCAN ever transmits, and only when the user turns on
 /// charging controls and confirms each change.
 @MainActor
 final class ChargeController: ObservableObject {

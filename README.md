@@ -88,7 +88,7 @@ Mode changes are verified against the bike's own broadcast (`0x109`) afterwards.
 
 ## Starter signal map
 
-`Sources/MotoCAN/Resources/energica-starter-signals.json`: 34 signals on 16 CAN IDs (SOC/SOH,
+`Sources/energiCAN/Resources/energica-starter-signals.json`: 34 signals on 16 CAN IDs (SOC/SOH,
 pack V/A, cells, temperatures, energy, range, consumption, speed, odometer and more). All start
 **unverified**; check each against your dash. Mostly confirmed on an Eva Ribelle; other models
 probably share most frames.
@@ -134,7 +134,7 @@ your debug key.
 ```
 Package.swift, xtool.yml, build.sh
 Support/            Info.plist, icon.svg → AppIcon.png
-Sources/MotoCAN/
+Sources/energiCAN/
   BLE/              CoreBluetooth link, ELM327 driver (monitor, filters, transmit)
   Model/            signals, charging, ride modes, trip, range, planner, demo bike, clock
   Views/            SwiftUI screens

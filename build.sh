@@ -19,5 +19,5 @@ if [[ "${1:-}" != "--same" ]]; then
 fi
 echo "Building energiCAN $ver ($build)…"
 xtool dev build --ipa -c release
-cp xtool/MotoCAN.ipa "xtool/energiCAN-$ver.ipa"
+cp xtool/energiCAN.ipa "xtool/energiCAN-$ver.ipa"
 echo "Wrote xtool/energiCAN-$ver.ipa"

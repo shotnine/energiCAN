@@ -2,7 +2,7 @@ import SwiftUI
 import UserNotifications
 
 @main
-struct MotoCANApp: App {
+struct EnergiCANApp: App {
     @StateObject private var model = AppModel()
 
     init() {

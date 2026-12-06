@@ -16,7 +16,7 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: ../Sources/MotoCAN
+      - path: ../Sources/energiCAN
       - path: Assets.xcassets
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
@@ -25,7 +25,7 @@ targets:
         embed: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.shotnine.energican
+        PRODUCT_BUNDLE_IDENTIFIER: com.shotnine.energican
         PRODUCT_NAME: energiCAN
         INFOPLIST_FILE: ../Support/Info.plist
         GENERATE_INFOPLIST_FILE: YES
@@ -45,10 +45,10 @@ targets:
     sources:
       - path: Widget
         excludes: ["Info.plist"]
-      - path: ../Sources/MotoCAN/Model/RideActivityAttributes.swift
+      - path: ../Sources/energiCAN/Model/RideActivityAttributes.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: io.github.shotnine.energican.widget
+        PRODUCT_BUNDLE_IDENTIFIER: com.shotnine.energican.widget
         PRODUCT_NAME: energiCANWidget
         INFOPLIST_FILE: Widget/Info.plist
         GENERATE_INFOPLIST_FILE: YES
