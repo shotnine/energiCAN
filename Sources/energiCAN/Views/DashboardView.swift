@@ -396,13 +396,14 @@ private struct RideDash: View {
     @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
     @AppStorage("ride.showBlinkers") private var showBlinkers = true
     @AppStorage("ride.countersPage") private var countersPage = true
-    @AppStorage("blinker.edge") private var blinkEdge = false
     @AppStorage("ride.layout") private var layoutOrder = ""
     @AppStorage("ride.layoutHidden") private var layoutHidden = ""
     @AppStorage("ride.pageOrder") private var pageOrder = ""
     @AppStorage("speedSource") private var speedSource = "dash"
     @AppStorage("ride.showSpeedSource") private var showSpeedSource = true
     @AppStorage("ride.pinned") private var pinnedRaw = ""
+    @AppStorage("ride.sigWidths") private var sigWidths = ""
+    @AppStorage("blinker.edge") private var blinkEdge = false
     @State private var editingLayout = false
     @EnvironmentObject var counters: CounterStore
     @EnvironmentObject var batteryAlerts: BatteryAlertStore
@@ -455,7 +456,6 @@ private struct RideDash: View {
                 .accessibilityHint("Dismisses the reminder")
             }
         }
-        .background { if showBlinkers && blinkEdge { EdgeFlash() } }
         .contentShape(Rectangle())
         .simultaneousGesture(
             DragGesture(minimumDistance: 30).onEnded { v in
@@ -488,14 +488,68 @@ private struct RideDash: View {
                 Button("Reset layout") { withAnimation { layoutOrder = ""; layoutHidden = "" } }
                     .font(.footnote)
             } else {
-                ForEach(items.filter { !hidden.contains($0) }, id: \.self) { id in
-                    section(id, power: power)
-                        .simultaneousGesture(LongPressGesture(minimumDuration: 0.6).onEnded { _ in
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            withAnimation { editingLayout = true }
-                        })
+                // Consecutive pinned signals share rows according to their widths.
+                ForEach(RideLayout.rows(items.filter { !hidden.contains($0) }, widths: sigWidths), id: \.self) { row in
+                    if row.count == 1 && !row[0].hasPrefix("sig:") {
+                        section(row[0], power: power)
+                            .contextMenu { blockMenu(row[0]) }
+                    } else {
+                        FractionRow(fractions: row.map { 1 / CGFloat(RideLayout.width(of: $0, in: sigWidths)) }) {
+                            ForEach(row, id: \.self) { id in
+                                section(id, power: power)
+                                    .contextMenu { blockMenu(id) }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// The hold menu on a block (the system menu keeps scrolling smooth).
+    @ViewBuilder
+    private func blockMenu(_ id: String) -> some View {
+        Button { withAnimation { editingLayout = true } } label: {
+            Label("Rearrange screen", systemImage: "rectangle.3.group")
+        }
+        if id == "speed" {
+            Picker("Speed from", selection: $speedSource) {
+                ForEach(AppModel.speedSources, id: \.id) { Text($0.name).tag($0.id) }
+            }
+        }
+        if id.hasPrefix("sig:") {
+            widthPicker(id)
+            Button(role: .destructive) { unpin(id) } label: { Label("Remove from ride screen", systemImage: "pin.slash") }
+        } else {
+            Button { toggleHidden(id) } label: { Label("Hide", systemImage: "eye.slash") }
+        }
+    }
+
+    private func widthPicker(_ id: String) -> some View {
+        Picker("Width", selection: Binding(
+            get: { RideLayout.width(of: id, in: sigWidths) },
+            set: { sigWidths = RideLayout.setWidth($0, of: id, in: sigWidths) }
+        )) {
+            Text("Full width").tag(1)
+            Text("Half").tag(2)
+            Text("Third").tag(3)
+            Text("Quarter").tag(4)
+        }
+    }
+
+    private func unpin(_ id: String) {
+        guard let u = UUID(uuidString: String(id.dropFirst(4))) else { return }
+        withAnimation {
+            RideLayout.setPinned(RideLayout.pinned().filter { $0 != u })
+            pinnedRaw = UserDefaults.standard.string(forKey: "ride.pinned") ?? ""
+        }
+    }
+
+    private func toggleHidden(_ id: String) {
+        withAnimation {
+            var h = Set(layoutHidden.split(separator: ",").map(String.init))
+            if h.contains(id) { h.remove(id) } else { h.insert(id) }
+            layoutHidden = h.sorted().joined(separator: ",")
         }
     }
 
@@ -516,21 +570,16 @@ private struct RideDash: View {
                     } label: { Image(systemName: "gauge.with.needle") }
                     .accessibilityLabel("Speed source")
                 }
+                if isSignal {
+                    Menu { widthPicker(id) } label: { Image(systemName: "arrow.left.and.right.square") }
+                        .accessibilityLabel("Width")
+                }
                 Button { move(id, by: -1, items: items) } label: { Image(systemName: "arrow.up") }
                     .disabled(i == 0).accessibilityLabel("Move up")
                 Button { move(id, by: 1, items: items) } label: { Image(systemName: "arrow.down") }
                     .disabled(i == items.count - 1).accessibilityLabel("Move down")
                 Button {
-                    withAnimation {
-                        if isSignal, let u = UUID(uuidString: String(id.dropFirst(4))) {
-                            RideLayout.setPinned(RideLayout.pinned().filter { $0 != u })
-                            pinnedRaw = UserDefaults.standard.string(forKey: "ride.pinned") ?? ""
-                        } else {
-                            var h = Set(layoutHidden.split(separator: ",").map(String.init))
-                            if h.contains(id) { h.remove(id) } else { h.insert(id) }
-                            layoutHidden = h.sorted().joined(separator: ",")
-                        }
-                    }
+                    if isSignal { unpin(id) } else { toggleHidden(id) }
                 } label: {
                     Image(systemName: isSignal ? "xmark.circle" : hidden ? "eye.slash" : "eye")
                 }
@@ -622,6 +671,7 @@ private struct RideDash: View {
             } else {
                 Readout(value: speedText, unit: useMiles ? "mph" : "km/h", size: 150)
                     .frame(maxWidth: .infinity)
+                    .background { if showBlinkers && blinkEdge { EdgeFlash() } }
                     .overlay {
                         if showBlinkers { BlinkerArrows() }
                     }
@@ -761,14 +811,14 @@ private struct EdgeFlash: View {
             Spacer()
             glow(color, from: .trailing).opacity(on && (b == .right || b == .hazard) ? 0.55 : 0)
         }
-        .ignoresSafeArea()
+        .clipShape(RoundedRectangle(cornerRadius: 16))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
     private func glow(_ c: Color, from edge: UnitPoint) -> some View {
         LinearGradient(colors: [c, c.opacity(0)], startPoint: edge, endPoint: edge == .leading ? .trailing : .leading)
-            .frame(width: 34)
+            .frame(width: 44)
     }
 }
 
@@ -1466,8 +1516,10 @@ struct SignalTile: View {
                 let shown = reading.map { def.display($0.value, fahrenheit: useFahrenheit, miles: useMiles) }
                 Text(shown?.value ?? "–")
                     .font(.title3.monospacedDigit().bold())
+                    .lineLimit(1).minimumScaleFactor(0.5)
                 Text(shown?.unit ?? def.display(0, fahrenheit: useFahrenheit, miles: useMiles).unit)
                     .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             .opacity(stale ? 0.4 : 1)
         }
@@ -1567,6 +1619,43 @@ enum RideLayout {
         // Layouts saved before the top blocks were movable: keep those at the top.
         if !stored.isEmpty && !stored.contains("speed") { stored = ["modes", "indicators", "speed"] + stored }
         return ordered(stored.joined(separator: ","), all: sections + pins)
+    }
+
+    /// Width of a pinned signal tile as 1/n of the row (1 full, 2 half, 3 third, 4 quarter).
+    /// Stored as "sig:<uuid>=n" pairs; new tiles default to half.
+    static func width(of id: String, in stored: String) -> Int {
+        for pair in stored.split(separator: ",") {
+            let kv = pair.split(separator: "=")
+            if kv.count == 2, kv[0] == id, let n = Int(kv[1]), (1...4).contains(n) { return n }
+        }
+        return 2
+    }
+
+    static func setWidth(_ n: Int, of id: String, in stored: String) -> String {
+        var pairs = stored.split(separator: ",").map(String.init).filter { !$0.hasPrefix(id + "=") }
+        pairs.append("\(id)=\(n)")
+        return pairs.joined(separator: ",")
+    }
+
+    /// Groups the visible blocks into rows: each built-in block alone, runs of pinned signals
+    /// packed left to right while they fit in one row.
+    static func rows(_ items: [String], widths: String) -> [[String]] {
+        var out: [[String]] = []
+        var row: [String] = []
+        var used = 0.0
+        for id in items {
+            guard id.hasPrefix("sig:") else {
+                if !row.isEmpty { out.append(row); row = []; used = 0 }
+                out.append([id])
+                continue
+            }
+            let f = 1 / Double(width(of: id, in: widths))
+            if used + f > 1.0001 { out.append(row); row = []; used = 0 }
+            row.append(id)
+            used += f
+        }
+        if !row.isEmpty { out.append(row) }
+        return out
     }
 
     /// Signals pinned from All signals to the speed page, by id.
@@ -1697,6 +1786,32 @@ private struct SpreadHistory: View {
             }
             Spacer()
             Text(e.map { String(format: "%.0f mV", $0.mv) } ?? "–").font(.body.monospacedDigit().bold())
+        }
+    }
+}
+
+/// Lays its children out in one row, each taking the given fraction of the width
+/// (gaps included, so two halves or four quarters fill the row exactly). Left-aligned.
+struct FractionRow: Layout {
+    var fractions: [CGFloat]
+    var spacing: CGFloat = 12
+
+    private func widths(_ total: CGFloat) -> [CGFloat] {
+        fractions.map { max(0, $0 * (total + spacing) - spacing) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let total = proposal.width ?? 320
+        let w = widths(total)
+        let h = zip(subviews, w).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0
+        return CGSize(width: total, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (sv, w) in zip(subviews, widths(bounds.width)) {
+            sv.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: w, height: bounds.height))
+            x += w + spacing
         }
     }
 }

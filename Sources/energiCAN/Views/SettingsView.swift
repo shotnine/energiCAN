@@ -153,7 +153,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Ride screen")
                 } footer: {
-                    Text("Hold any block on the ride screen to rearrange it. Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded (Rides tab). You can also switch it while rearranging the ride screen. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                    Text("Hold any block on the ride screen to rearrange it. Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded (Rides tab). You can also hold the speed on the ride screen to switch. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
                 }
                 Section {
                     ForEach($batteryAlerts.alerts) { $a in
