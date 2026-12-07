@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.13",
+          "buildVersion": "33",
+          "date": "2026-12-07",
+          "localizedDescription": "**Fixed in 1.0.13**\n\n- Dragging the 3D bike on the tilt page no longer swipes to another ride page. This covers leaning it in the demo and turning the view when live. Swiping elsewhere on the page still changes pages.\n\nAndroid APK attached as well.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.13/energiCAN-1.0.13.ipa",
+          "size": 5793816,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.12",
           "buildVersion": "32",
           "date": "2026-12-07",
@@ -59,6 +68,16 @@
     }
   ],
   "news": [
+    {
+      "title": "energiCAN 1.0.13",
+      "identifier": "release-1.0.13",
+      "caption": "Fixed in 1.0.13**",
+      "date": "2026-12-07",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.13"
+    },
     {
       "title": "energiCAN 1.0.12",
       "identifier": "release-1.0.12",
