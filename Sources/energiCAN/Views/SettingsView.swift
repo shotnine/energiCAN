@@ -49,6 +49,7 @@ struct SettingsView: View {
     @AppStorage("ride.showBlinkers") private var showBlinkers = true
     @AppStorage("ride.tripPage") private var tripPage = true
     @AppStorage("ride.tiltPage") private var tiltPage = true
+    @AppStorage("ride.tilt3D") private var tilt3D = true
     @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
     @AppStorage("ride.drawWarm") private var drawWarm = true
     @AppStorage("range.conservative") private var conservative = false
@@ -130,6 +131,7 @@ struct SettingsView: View {
                     NavigationLink("Arrange ride screen") { RideLayoutEditor() }
                     Toggle("Trip page (swipe left)", isOn: $tripPage)
                     Toggle("Tilt page (swipe left)", isOn: $tiltPage)
+                    if tiltPage { Toggle("3D bike on the tilt page", isOn: $tilt3D) }
                     Toggle("Trip counters page (swipe left)", isOn: $countersPage)
                     Picker("Speed from", selection: $speedSource) {
                         ForEach(AppModel.speedSources, id: \.id) { Text($0.name).tag($0.id) }

@@ -75,6 +75,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     var showBlinkers by Prefs.bool("ride.showBlinkers", true)
     var tripPage by Prefs.bool("ride.tripPage", true)
     var tiltPage by Prefs.bool("ride.tiltPage", true)
+    var tilt3D by Prefs.bool("ride.tilt3D", true)
     var throttleCorner by Prefs.string("ride.throttleCorner", "topTrailing")
     var drawWarm by Prefs.bool("ride.drawWarm", true)
     var conservative by Prefs.bool("range.conservative", false)
@@ -150,6 +151,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
             Group("Ride screen", "Hold any block on the ride screen to rearrange, hide or resize it. Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).") {
                 SwitchRow("Trip page (swipe left)", tripPage) { tripPage = it }
                 SwitchRow("Tilt page (swipe left)", tiltPage) { tiltPage = it }
+                if (tiltPage) SwitchRow("3D bike on the tilt page", tilt3D) { tilt3D = it }
                 SwitchRow("Trip counters page (swipe left)", countersPage) { countersPage = it }
                 val order = io.github.shotnine.energican.model.RideLayout.ordered(pageOrder, io.github.shotnine.energican.model.RideLayout.pages)
                 order.forEachIndexed { i, pg ->

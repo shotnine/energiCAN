@@ -1,5 +1,18 @@
 package io.github.shotnine.energican.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.Slider
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -145,6 +158,8 @@ fun DashboardScreen(model: AppModel, nav: Nav) {
             } else {
                 Segmented(listOf(DashMode.RIDE to "Ride", DashMode.CHARGE to "Charge"), mode) { mode = it; userPicked = true }
                 StreamControl(model) { error = it }
+                val bus = model.demoBus
+                if (mode == DashMode.RIDE && model.demo == DemoBus.Scenario.RIDING && bus != null) DemoRiderControls(bus)
                 if (mode == DashMode.RIDE) RideDash(model) else ChargeDash(model, nav)
                 OutlinedButton({ nav.push("allSignals") }, Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.GridView, null); Spacer(Modifier.width(8.dp)); Text("All signals")
@@ -152,6 +167,51 @@ fun DashboardScreen(model: AppModel, nav: Nav) {
             }
             error?.let { Footnote(it, color = Palette.high) }
         }
+    }
+}
+
+/** The demo's virtual throttle, brake and hazards. Signals are tapped beside the speed,
+ *  and the bike is leaned by dragging it on the tilt page. */
+@Composable
+private fun DemoRiderControls(bus: DemoBus) {
+    Column(Modifier.fillMaxWidth().background(Palette.yellow.copy(alpha = 0.06f), RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Segmented(listOf(false to "Scripted ride", true to "Throttle"), bus.manual) { bus.manual = it }
+        val hazards: @Composable () -> Unit = {
+            OutlinedIconButton({ bus.toggleHazards() }) {
+                Icon(Icons.Default.Warning, "Hazard lights", tint = if (bus.leftSignal && bus.rightSignal) Palette.high else Palette.dim)
+            }
+        }
+        if (bus.manual) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Bolt, null, tint = Palette.drive)
+                Slider(bus.throttle.toFloat(), { bus.throttle = it.toDouble() }, Modifier.weight(1f).padding(horizontal = 8.dp)
+                    .semantics { contentDescription = "Throttle" })
+                Text("%.0f%%".format(bus.throttle * 100), fontWeight = FontWeight.SemiBold, modifier = Modifier.width(48.dp), textAlign = TextAlign.End)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f).heightIn(min = 44.dp)
+                    .background(Palette.hot.copy(alpha = if (bus.braking) 0.9f else 0.18f), RoundedCornerShape(12.dp))
+                    .pointerInput(bus) {
+                        awaitEachGesture {
+                            awaitFirstDown()
+                            bus.braking = true; bus.throttle = 0.0
+                            waitForUpOrCancellation()
+                            bus.braking = false
+                        }
+                    }, contentAlignment = Alignment.Center) {
+                    Text("Hold to brake", color = if (bus.braking) Color.White else Palette.hot, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton({ bus.throttle = 0.0 }) { Text("Close") }
+                hazards()
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Footnote("The bike rides itself. Switch to Throttle to ride it.", modifier = Modifier.weight(1f))
+                hazards()
+            }
+        }
+        Footnote("Tap beside the speed to signal. Drag the bike on the tilt page to lean it.")
     }
 }
 
@@ -728,10 +788,23 @@ private fun BlinkerArrows(model: AppModel, modifier: Modifier) {
     val left = b == AppModel.Blinker.LEFT || b == AppModel.Blinker.HAZARD
     val right = b == AppModel.Blinker.RIGHT || b == AppModel.Blinker.HAZARD
     val sz = if (forgotten) 44.dp else 32.dp
+    // In the riding demo, each side works the bike's signal switch.
+    val bus = model.demoBus.takeIf { model.demo == DemoBus.Scenario.RIDING }
+    @Composable
+    fun side(isLeft: Boolean, on: Boolean) {
+        val alpha = if (on) (if (lit) 1f else 0.15f) else if (bus != null) 0.12f else 0f
+        val c = if (on) color else Color.White
+        if (bus != null) {
+            Box(Modifier.width(56.dp).fillMaxHeight().clickable { bus.toggleSignal(isLeft) }
+                .semantics { contentDescription = if (isLeft) "Left signal" else "Right signal" }, contentAlignment = Alignment.Center) {
+                Triangle(isLeft, c, sz, alpha)
+            }
+        } else Triangle(isLeft, c, sz, alpha)
+    }
     Row(modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Triangle(true, color, sz, if (left) (if (lit) 1f else 0.15f) else 0f)
+        side(true, left)
         Spacer(Modifier.weight(1f))
-        Triangle(false, color, sz, if (right) (if (lit) 1f else 0.15f) else 0f)
+        side(false, right)
     }
 }
 
@@ -816,10 +889,45 @@ private fun TiltPage(model: AppModel) {
     model.tickCount
     var maxLeft by remember { mutableDoubleStateOf(0.0) }
     var maxRight by remember { mutableDoubleStateOf(0.0) }
-    val roll = model.rollDeg; val pitch = model.pitchDeg
+    val tilt3D by Prefs.bool("ride.tilt3D", true)
+    var held by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var yaw by remember { mutableDoubleStateOf(150.0) }   // from behind, a little left: lean right shows as right
+    val bus = model.demoBus.takeIf { model.demo == DemoBus.Scenario.RIDING }
+    val roll = held?.first ?: model.rollDeg; val pitch = held?.second ?: model.pitchDeg
     LaunchedEffect(roll) { val r = roll ?: 0.0; if (-r > maxLeft) maxLeft = -r; if (r > maxRight) maxRight = r }
     Card {
         Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            if (tilt3D) {
+                // Eases toward each ~10 Hz reading; follows the finger exactly while dragging.
+                val spec = if (held != null) snap<Float>() else tween<Float>(120)
+                val shownRoll by animateFloatAsState((roll ?: 0.0).toFloat(), spec, label = "roll")
+                val shownPitch by animateFloatAsState((pitch ?: 0.0).toFloat(), spec, label = "pitch")
+                var drag by remember { mutableStateOf(Offset.Zero) }
+                Box(Modifier.fillMaxWidth().height(230.dp).pointerInput(bus) {
+                    // Outside the demo only sideways drags turn the view, so the page still scrolls.
+                    if (bus == null) detectHorizontalDragGestures { change, dx -> change.consume(); yaw -= dx / density / 2 }
+                    else detectDragGestures(
+                        onDragStart = { drag = Offset.Zero },
+                        onDragEnd = { bus?.leanOverride = null; bus?.pitchOverride = null; held = null },
+                        onDragCancel = { bus?.leanOverride = null; bus?.pitchOverride = null; held = null },
+                    ) { change, amount ->
+                        change.consume()
+                        drag += amount
+                        val r = (drag.x / density / 2.5).coerceIn(-60.0, 60.0)
+                        val p = (drag.y / density / 12.0).coerceIn(-10.0, 10.0)
+                        held = r to p
+                        bus.leanOverride = r; bus.pitchOverride = p
+                    }
+                }) {
+                    Bike3D(shownRoll.toDouble(), shownPitch.toDouble(), yaw, Modifier.matchParentSize())
+                }
+                Footnote(if (bus != null) "Drag the bike: sideways to lean, up or down to pitch" else "Drag to turn the view",
+                    align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 0.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Gauge("Roll", roll, roll?.let { if (it < -0.5) "left" else if (it > 0.5) "right" else "level" }, Modifier.weight(1f), null)
+                    Gauge("Pitch", pitch, pitch?.let { if (it > 0.5) "nose down" else if (it < -0.5) "nose up" else "level" }, Modifier.weight(1f), null)
+                }
+            } else
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Gauge("Roll", roll, roll?.let { if (it < -0.5) "left" else if (it > 0.5) "right" else "level" }, Modifier.weight(1f)) {
                     Box(Modifier.rotate((roll ?: 0.0).toFloat()).width(22.dp).height(96.dp).background(Palette.drive, RoundedCornerShape(10.dp))) {
@@ -848,11 +956,11 @@ private fun TiltPage(model: AppModel) {
 }
 
 @Composable
-private fun Gauge(title: String, value: Double?, label: String?, modifier: Modifier, art: @Composable () -> Unit) {
+private fun Gauge(title: String, value: Double?, label: String?, modifier: Modifier, art: (@Composable () -> Unit)?) {
     Column(modifier.background(Palette.card, RoundedCornerShape(16.dp)).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, color = Palette.dim, fontWeight = FontWeight.SemiBold)
-        Box(Modifier.height(120.dp), contentAlignment = Alignment.Center) { art() }
+        if (art != null) Box(Modifier.height(120.dp), contentAlignment = Alignment.Center) { art() }
         Readout(value?.let { f1(abs(it)) } ?: "–", "°", 48.sp)
         Footnote(label ?: " ")
     }

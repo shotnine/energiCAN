@@ -72,7 +72,8 @@ class AppModel(context: Context) {
     val recent = RecentRiding()
 
     var demo by mutableStateOf<DemoBus.Scenario?>(null); private set
-    private var demoBus: DemoBus? = null
+    /** The running demo, for its rider controls (throttle, signals, lean). */
+    var demoBus by mutableStateOf<DemoBus?>(null); private set
 
     var dashboardStreaming by mutableStateOf(false); private set
     private var streamedForCharging = false

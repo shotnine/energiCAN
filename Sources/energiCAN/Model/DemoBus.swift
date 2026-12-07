@@ -1,10 +1,11 @@
+import Combine
 import Foundation
 
 /// A pretend Energica: produces the CAN frames the starter signal map decodes, at
 /// ~10 Hz, and answers charge commands the way the bike does. Lets the whole app
 /// run without a dongle. Charging runs 60× faster so the battery visibly moves.
 @MainActor
-final class DemoBus {
+final class DemoBus: ObservableObject {
     enum Scenario: String, CaseIterable, Identifiable {
         case riding, acCharging, dcCharging
         var id: String { rawValue }
@@ -40,6 +41,33 @@ final class DemoBus {
     private var motorTemp = 31.0
     private var rideMap = 1     // Sport
     private var regenMap = 2    // Medium
+    private var accel = 0.0     // m/s², for pitch
+    private var roll = 0.0      // degrees, + right (smoothed)
+
+    // Rider controls, riding demo only. In auto the ride follows a script.
+    /// Manual: speed comes from the virtual throttle and brake through a simple physics model.
+    @Published var manual = false
+    @Published var throttle = 0.0       // 0…1
+    @Published var braking = false
+    /// Set once the user taps a signal; from then on the script's own signalling stops.
+    @Published private(set) var leftSignal = false
+    @Published private(set) var rightSignal = false
+    private var signalsTouched = false
+    /// While the user drags the 3D bike: lean (+ right) and pitch (+ nose down), degrees.
+    var leanOverride: Double?
+    var pitchOverride: Double?
+
+    func toggleSignal(left: Bool) {
+        signalsTouched = true
+        if left { leftSignal.toggle(); if leftSignal { rightSignal = false } }
+        else { rightSignal.toggle(); if rightSignal { leftSignal = false } }
+    }
+
+    func toggleHazards() {
+        signalsTouched = true
+        let on = !(leftSignal && rightSignal)
+        leftSignal = on; rightSignal = on
+    }
 
     init(scenario: Scenario, emit: @escaping (CANFrame) -> Void) {
         self.scenario = scenario
@@ -67,11 +95,18 @@ final class DemoBus {
         t += dt
         switch scenario {
         case .riding:
-            // A rolling ride: speed swings 35–115 km/h, power follows acceleration, regen when slowing.
-            let newSpeed = 75 + 40 * sin(t / 9) + 6 * sin(t / 2.3)
-            let accel = (newSpeed - speedKmh) / dt
-            speedKmh = max(0, newSpeed)
-            powerKW = min(95, max(-22, 6 + 0.12 * speedKmh + 2.2 * accel))
+            if manual {
+                ridePhysics(dt: dt)
+            } else {
+                // A rolling ride: speed swings 35–115 km/h, power follows acceleration, regen when slowing.
+                let newSpeed = 75 + 40 * sin(t / 9) + 6 * sin(t / 2.3)
+                let a = (newSpeed - speedKmh) / dt
+                accel = a / 3.6
+                speedKmh = max(0, newSpeed)
+                powerKW = min(95, max(-22, 6 + 0.12 * speedKmh + 2.2 * a))
+            }
+            if let lean = leanOverride { roll = lean }
+            else { roll += ((manual ? 0 : 3 * sin(t / 3)) - roll) * min(1, dt * 6) }
             odometerKm += speedKmh * dt / 3600
             soc = max(5, soc - powerKW * dt / 3600 / capacityKWh * 100)
             motorTemp = min(75, motorTemp + max(0, powerKW) * dt * 0.002)
@@ -93,6 +128,28 @@ final class DemoBus {
             batteryTemp = min(38, batteryTemp + kw * dt * 0.0004)
         }
         emitFrames()
+    }
+
+    /// Estimates for a ~290 kg bike and rider: power and force caps per ride mode, drag, rolling
+    /// resistance, regen per level when the throttle is closed, and the brake.
+    private func ridePhysics(dt: Double) {
+        let mass = 290.0
+        let v = speedKmh / 3.6
+        // Ride maps: 0 Urban, 1 Sport, 2 Eco, 3 Rain.
+        let map = min(max(rideMap, 0), 3)
+        let capKW: Double = [80, 107, 45, 55][map]
+        let maxForce: Double = [2_200, 2_900, 1_500, 1_300][map]
+        let topKmh: Double = [180, 240, 130, 160][map]
+        var drive = throttle > 0.01 ? min(maxForce * throttle, throttle * capKW * 1000 / max(v, 1)) : 0
+        if speedKmh >= topKmh { drive = min(drive, 0.5 * 1.2 * 0.42 * v * v + 0.015 * mass * 9.81) }
+        let regenForce: [Double] = [0, 250, 500, 800]
+        let regen = throttle <= 0.01 && v > 1 ? regenForce[min(max(regenMap, 0), 3)] : 0
+        let brake = braking && v > 0 ? 4_500.0 : 0
+        let resist = v > 0.05 ? 0.5 * 1.2 * 0.42 * v * v + 0.015 * mass * 9.81 : 0
+        let newV = max(0, v + (drive - regen - brake - resist) / mass * dt)
+        accel = (newV - v) / dt
+        speedKmh = newV * 3.6
+        powerKW = min(130, max(-25, (drive * newV / 0.88 - regen * newV * 0.75) / 1000 + 0.25))
     }
 
     // MARK: - Commands from the app
@@ -184,15 +241,23 @@ final class DemoBus {
         send(0x101, [scenario == .riding ? 0x2B : 0x3E, 0, 0, 0, 0, 0, 0, 0])
         // 0x102 b1: key on (bit 4); kickstand up (bit 5) only while riding.
         // b4-5 roll, b6-7 pitch (0.1°): a gentle weave while riding, leaning left on the stand otherwise.
-        let roll = scenario == .riding ? Int(30 * sin(t / 3)) : -105
-        let pitch = scenario == .riding ? Int(max(-120, min(120, -powerKW * 1.5))) : -40
-        // b2 bit 2: left blinker lamp, flashing for 8 s out of every 40 while riding.
-        let blink: UInt8 = scenario == .riding && t.truncatingRemainder(dividingBy: 40) < 8
-            && t.truncatingRemainder(dividingBy: 0.8) < 0.4 ? 0x04 : 0
+        let roll = scenario == .riding ? Int(roll * 10) : -105
+        let pitchDeg = pitchOverride ?? max(-8, min(8, -accel * 0.9))
+        let pitch = scenario == .riding ? Int(pitchDeg * 10) : -40
+        // b2 bit 2: left blinker lamp, bit 3: right. The script flashes left for 8 s out of every 40.
+        let phase = t.truncatingRemainder(dividingBy: 0.8) < 0.4
+        var blink: UInt8 = 0
+        if scenario == .riding && phase {
+            if signalsTouched {
+                if leftSignal { blink |= 0x04 }
+                if rightSignal { blink |= 0x08 }
+            } else if t.truncatingRemainder(dividingBy: 40) < 8 { blink = 0x04 }
+        }
         send(0x102, [0, scenario == .riding ? 0x38 : 0x10, blink, 0] + le16(roll) + le16(pitch))   // riding: key + stand up + Go
         // 0x02C b2-3: delivered torque, 0.1 Nm.
         send(0x02C, [0, 0] + le16(Int(max(-60, min(215, powerKW * 2.3)) * 10)) + [0, 0, 0, 0])
-        send(0x109, le16(Int(max(0, powerKW) / 95 * 1000)) + [0, 0, 0, 0, UInt8(rideMap << 1), UInt8(regenMap << 1)])
+        let throttlePct = manual ? throttle * 100 : max(0, powerKW) / 95 * 100
+        send(0x109, le16(Int(throttlePct * 10)) + [0, 0, 0, 0, UInt8(rideMap << 1), UInt8(regenMap << 1)])
         send(0x022, [0, 0, 0, 0] + le16(Int(motorTemp * 10)) + [0, 0])
         let igbt = Int((motorTemp + 4) * 10)
         send(0x020, le16(igbt) + le16(igbt) + le16(igbt) + le16(Int(batteryTemp * 10)))

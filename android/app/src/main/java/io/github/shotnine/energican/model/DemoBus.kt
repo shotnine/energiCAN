@@ -1,5 +1,9 @@
 package io.github.shotnine.energican.model
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.shotnine.energican.ble.CanFrame
 import io.github.shotnine.energican.ble.TxFrame
 import io.github.shotnine.energican.ble.nowSec
@@ -36,6 +40,33 @@ class DemoBus(val scenario: Scenario, private val emit: (CanFrame) -> Unit) {
     private var motorTemp = 31.0
     private var rideMap = 1
     private var regenMap = 2
+    private var accel = 0.0      // m/s², for pitch
+    private var roll = 0.0       // degrees, + right
+
+    // Rider controls, riding demo only. In auto the ride follows a script.
+    /** Manual: speed comes from the virtual throttle and brake through a simple physics model. */
+    var manual by mutableStateOf(false)
+    var throttle by mutableDoubleStateOf(0.0)     // 0…1
+    var braking by mutableStateOf(false)
+    /** Set once the user taps a signal; from then on the script's own signalling stops. */
+    var leftSignal by mutableStateOf(false); private set
+    var rightSignal by mutableStateOf(false); private set
+    private var signalsTouched = false
+    /** While the user drags the 3D bike: lean (+ right) and pitch (+ nose down), degrees. */
+    @Volatile var leanOverride: Double? = null
+    @Volatile var pitchOverride: Double? = null
+
+    fun toggleSignal(left: Boolean) {
+        signalsTouched = true
+        if (left) { leftSignal = !leftSignal; if (leftSignal) rightSignal = false }
+        else { rightSignal = !rightSignal; if (rightSignal) leftSignal = false }
+    }
+
+    fun toggleHazards() {
+        signalsTouched = true
+        val on = !(leftSignal && rightSignal)
+        leftSignal = on; rightSignal = on
+    }
 
     fun start(scope: CoroutineScope) {
         job = scope.launch { while (isActive) { step(0.1); delay(100) } }
@@ -48,10 +79,15 @@ class DemoBus(val scenario: Scenario, private val emit: (CanFrame) -> Unit) {
     private fun step(dt: Double) {
         t += dt
         if (scenario == Scenario.RIDING) {
-            val newSpeed = 75 + 40 * sin(t / 9) + 6 * sin(t / 2.3)
-            val accel = (newSpeed - speedKmh) / dt
-            speedKmh = max(0.0, newSpeed)
-            powerKW = min(95.0, max(-22.0, 6 + 0.12 * speedKmh + 2.2 * accel))
+            if (manual) ridePhysics(dt) else {
+                val newSpeed = 75 + 40 * sin(t / 9) + 6 * sin(t / 2.3)
+                val a = (newSpeed - speedKmh) / dt
+                accel = a / 3.6
+                speedKmh = max(0.0, newSpeed)
+                powerKW = min(95.0, max(-22.0, 6 + 0.12 * speedKmh + 2.2 * a))
+            }
+            val lean = leanOverride
+            roll = lean ?: (roll + ((if (manual) 0.0 else 3 * sin(t / 3)) - roll) * min(1.0, dt * 6))
             odometerKm += speedKmh * dt / 3600
             soc = max(5.0, soc - powerKW * dt / 3600 / capacityKWh * 100)
             motorTemp = min(75.0, motorTemp + max(0.0, powerKW) * dt * 0.002)
@@ -70,6 +106,28 @@ class DemoBus(val scenario: Scenario, private val emit: (CanFrame) -> Unit) {
             batteryTemp = min(38.0, batteryTemp + kw * dt * 0.0004)
         }
         emitFrames()
+    }
+
+    /** Estimates for a ~290 kg bike and rider: power and force caps per ride mode, drag, rolling
+     *  resistance, regen per level when the throttle is closed, and the brake. */
+    private fun ridePhysics(dt: Double) {
+        val mass = 290.0
+        val v = speedKmh / 3.6
+        // Ride maps: 0 Urban, 1 Sport, 2 Eco, 3 Rain.
+        val map = rideMap.coerceIn(0, 3)
+        val capKW = doubleArrayOf(80.0, 107.0, 45.0, 55.0)[map]
+        val maxForce = doubleArrayOf(2200.0, 2900.0, 1500.0, 1300.0)[map]
+        val topKmh = doubleArrayOf(180.0, 240.0, 130.0, 160.0)[map]
+        val resistAt = 0.5 * 1.2 * 0.42 * v * v + 0.015 * mass * 9.81
+        var drive = if (throttle > 0.01) min(maxForce * throttle, throttle * capKW * 1000 / max(v, 1.0)) else 0.0
+        if (speedKmh >= topKmh) drive = min(drive, resistAt)
+        val regen = if (throttle <= 0.01 && v > 1) doubleArrayOf(0.0, 250.0, 500.0, 800.0)[regenMap.coerceIn(0, 3)] else 0.0
+        val brake = if (braking && v > 0) 4500.0 else 0.0
+        val resist = if (v > 0.05) resistAt else 0.0
+        val newV = max(0.0, v + (drive - regen - brake - resist) / mass * dt)
+        accel = (newV - v) / dt
+        speedKmh = newV * 3.6
+        powerKW = min(130.0, max(-25.0, (drive * newV / 0.88 - regen * newV * 0.75) / 1000 + 0.25))
     }
 
     fun handle(frames: List<TxFrame>): List<CanFrame> {
@@ -123,12 +181,21 @@ class DemoBus(val scenario: Scenario, private val emit: (CanFrame) -> Unit) {
         send(0x104, (0 until 8).map { ((packed ushr (8 * it)) and 0xFF).toInt() })
         val riding = scenario == Scenario.RIDING
         send(0x101, listOf(if (riding) 0x2B else 0x3E, 0, 0, 0, 0, 0, 0, 0))
-        val roll = if (riding) (30 * sin(t / 3)).toInt() else -105
-        val pitch = if (riding) max(-120.0, min(120.0, -powerKW * 1.5)).toInt() else -40
-        val blink = if (riding && t % 40 < 8 && t % 0.8 < 0.4) 0x04 else 0
+        val roll = if (riding) (roll * 10).toInt() else -105
+        val pitchDeg = pitchOverride ?: max(-8.0, min(8.0, -accel * 0.9))
+        val pitch = if (riding) (pitchDeg * 10).toInt() else -40
+        // b2 bit 2: left blinker lamp, bit 3: right. The script flashes left for 8 s out of every 40.
+        var blink = 0
+        if (riding && t % 0.8 < 0.4) {
+            if (signalsTouched) {
+                if (leftSignal) blink = blink or 0x04
+                if (rightSignal) blink = blink or 0x08
+            } else if (t % 40 < 8) blink = 0x04
+        }
         send(0x102, listOf(0, if (riding) 0x38 else 0x10, blink, 0) + le16(roll) + le16(pitch))
         send(0x02C, listOf(0, 0) + le16((max(-60.0, min(215.0, powerKW * 2.3)) * 10).toInt()) + listOf(0, 0, 0, 0))
-        send(0x109, le16((max(0.0, powerKW) / 95 * 1000).toInt()) + listOf(0, 0, 0, 0, rideMap shl 1, regenMap shl 1))
+        val throttlePct = if (manual) throttle * 100 else max(0.0, powerKW) / 95 * 100
+        send(0x109, le16((throttlePct * 10).toInt()) + listOf(0, 0, 0, 0, rideMap shl 1, regenMap shl 1))
         send(0x022, listOf(0, 0, 0, 0) + le16((motorTemp * 10).toInt()) + listOf(0, 0))
         val igbt = ((motorTemp + 4) * 10).toInt()
         send(0x020, le16(igbt) + le16(igbt) + le16(igbt) + le16((batteryTemp * 10).toInt()))

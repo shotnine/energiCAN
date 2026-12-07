@@ -32,6 +32,9 @@ struct DashboardView: View {
                         .pickerStyle(.segmented)
 
                         streamControl
+                        if mode == .ride, model.demo == .riding, let bus = model.demoBus {
+                            DemoRiderControls(bus: bus)
+                        }
                         if mode == .ride { RideDash() } else { ChargeDash() }
 
                         NavigationLink {
@@ -107,6 +110,67 @@ struct DashboardView: View {
                 }
             }
         }
+    }
+}
+
+/// The demo's virtual throttle, brake and hazards. Signals are tapped beside the speed,
+/// and the bike is leaned by dragging it on the tilt page.
+private struct DemoRiderControls: View {
+    @ObservedObject var bus: DemoBus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Demo ride", selection: $bus.manual) {
+                Text("Scripted ride").tag(false)
+                Text("Throttle").tag(true)
+            }
+            .pickerStyle(.segmented)
+            if bus.manual {
+                HStack(spacing: 10) {
+                    Image(systemName: "bolt.fill").foregroundStyle(Palette.drive)
+                    Slider(value: $bus.throttle, in: 0...1)
+                        .accessibilityLabel("Throttle")
+                    Text(String(format: "%.0f%%", bus.throttle * 100))
+                        .font(.callout.monospacedDigit().weight(.semibold))
+                        .frame(width: 46, alignment: .trailing)
+                }
+                HStack(spacing: 10) {
+                    Text("Hold to brake")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(bus.braking ? .white : Palette.hot)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Palette.hot.opacity(bus.braking ? 0.9 : 0.18), in: RoundedRectangle(cornerRadius: 12))
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { _ in if !bus.braking { bus.braking = true; bus.throttle = 0 } }
+                            .onEnded { _ in bus.braking = false })
+                        .accessibilityAddTraits(.isButton)
+                    Button("Close") { bus.throttle = 0 }
+                        .buttonStyle(.bordered)
+                    hazardButton
+                }
+            } else {
+                HStack {
+                    Text("The bike rides itself. Switch to Throttle to ride it.")
+                        .font(.caption).foregroundStyle(Palette.dim)
+                    Spacer()
+                    hazardButton
+                }
+            }
+            Text("Tap beside the speed to signal. Drag the bike on the tilt page to lean it.")
+                .font(.caption2).foregroundStyle(Palette.dim)
+        }
+        .padding(12)
+        .background(Color.yellow.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var hazardButton: some View {
+        Button { bus.toggleHazards() } label: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(bus.leftSignal && bus.rightSignal ? .orange : Palette.dim)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel("Hazard lights")
     }
 }
 
@@ -834,9 +898,13 @@ private struct BlinkerArrows: View {
         let forgotten = b != .hazard && model.blinkerAlerts.nagging && model.blinkerAlerts.nagVisual
         let color: Color = b == .hazard || forgotten ? .orange : .green
         HStack {
-            arrow("arrowtriangle.left.fill", on: b == .left || b == .hazard, color: color, big: forgotten, lit: lit)
+            tappable(left: true) {
+                arrow("arrowtriangle.left.fill", on: b == .left || b == .hazard, color: color, big: forgotten, lit: lit)
+            }
             Spacer()
-            arrow("arrowtriangle.right.fill", on: b == .right || b == .hazard, color: color, big: forgotten, lit: lit)
+            tappable(left: false) {
+                arrow("arrowtriangle.right.fill", on: b == .right || b == .hazard, color: color, big: forgotten, lit: lit)
+            }
         }
         .padding(.horizontal, 2)
         .accessibilityElement()
@@ -844,11 +912,27 @@ private struct BlinkerArrows: View {
         .accessibilityHidden(b == .off)
     }
 
+    private var demoBus: DemoBus? { model.demo == .riding ? model.demoBus : nil }
+
+    /// In the riding demo, each side is a button that works the bike's signal switch.
+    @ViewBuilder
+    private func tappable<Content: View>(left: Bool, @ViewBuilder _ content: () -> Content) -> some View {
+        if let bus = demoBus {
+            Button { bus.toggleSignal(left: left) } label: {
+                content().frame(width: 56, height: 110).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(left ? "Left signal" : "Right signal")
+        } else {
+            content()
+        }
+    }
+
     private func arrow(_ name: String, on: Bool, color: Color, big: Bool, lit: Bool) -> some View {
         Image(systemName: name)
             .font(.system(size: big ? 44 : 32, weight: .bold))
-            .foregroundStyle(color)
-            .opacity(on ? (lit ? 1 : 0.15) : 0)
+            .foregroundStyle(on ? color : .white)
+            .opacity(on ? (lit ? 1 : 0.15) : demoBus != nil ? 0.12 : 0)
     }
 }
 
@@ -971,12 +1055,24 @@ private struct ConsumptionGraph: View {
 /// Roll and pitch from the bike's accelerometer.
 private struct TiltPage: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage("ride.tilt3D") private var tilt3D = true
     @State private var maxLeft = 0.0
     @State private var maxRight = 0.0
+    @State private var yaw = 150.0   // from behind and a little to the left: lean right shows as right
+    @State private var dragYaw: Double?
+    @State private var held: (roll: Double, pitch: Double)?
+    @State private var smoother = TiltSmoother()
 
     var body: some View {
         let roll = model.rollDeg, pitch = model.pitchDeg
         VStack(spacing: 22) {
+            if tilt3D {
+                bike3D(roll: held?.roll ?? roll ?? 0, pitch: held?.pitch ?? pitch ?? 0)
+                HStack(spacing: 16) {
+                    gauge(title: "Roll", value: held?.roll ?? roll, label: (held?.roll ?? roll).map { $0 < -0.5 ? "left" : $0 > 0.5 ? "right" : "level" }, compact: true) { EmptyView() }
+                    gauge(title: "Pitch", value: held?.pitch ?? pitch, label: (held?.pitch ?? pitch).map { $0 > 0.5 ? "nose down" : $0 < -0.5 ? "nose up" : "level" }, compact: true) { EmptyView() }
+                }
+            } else {
             HStack(spacing: 16) {
                 gauge(title: "Roll", value: roll, label: roll.map { $0 < -0.5 ? "left" : $0 > 0.5 ? "right" : "level" }) {
                     // Bike seen from behind.
@@ -994,6 +1090,7 @@ private struct TiltPage: View {
                     .overlay(Capsule().fill(Palette.high).frame(width: 84, height: 8).offset(y: -14))
                     .rotationEffect(.degrees(pitch ?? 0))
                 }
+            }
             }
             HStack {
                 Stat(title: "Max left", value: String(format: "%.0f°", maxLeft), color: Palette.low)
@@ -1014,16 +1111,73 @@ private struct TiltPage: View {
         }
     }
 
-    private func gauge<Art: View>(title: String, value: Double?, label: String?, @ViewBuilder art: () -> Art) -> some View {
+    private var demoBus: DemoBus? { model.demo == .riding ? model.demoBus : nil }
+
+    /// In the riding demo a drag leans (sideways) and pitches (up and down) the bike;
+    /// otherwise it turns the view.
+    private func bike3D(roll: Double, pitch: Double) -> some View {
+        TimelineView(.animation) { tl in
+            let s = smoother.step(roll: roll, pitch: pitch, at: tl.date, instant: held != nil)
+            Bike3DView(roll: s.roll, pitch: s.pitch, yaw: yaw)
+        }
+        .frame(height: 230)
+        .contentShape(Rectangle())
+        // Demo: the bike takes every drag. Otherwise sideways drags turn the view alongside scrolling.
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { g in
+                guard let bus = demoBus else { return }
+                let r = max(-60, min(60, g.translation.width / 2.5))
+                let p = max(-10, min(10, g.translation.height / 12))
+                held = (r, p)
+                bus.leanOverride = r
+                bus.pitchOverride = p
+            }
+            .onEnded { _ in
+                demoBus?.leanOverride = nil
+                demoBus?.pitchOverride = nil
+                held = nil
+            }, including: demoBus != nil ? .all : .subviews)
+        .simultaneousGesture(DragGesture(minimumDistance: 8)
+            .onChanged { g in
+                if dragYaw == nil { dragYaw = yaw }
+                yaw = (dragYaw ?? yaw) - g.translation.width / 2
+            }
+            .onEnded { _ in dragYaw = nil }, including: demoBus == nil ? .all : .subviews)
+        .overlay(alignment: .bottom) {
+            Text(demoBus != nil ? "Drag the bike: sideways to lean, up or down to pitch" : "Drag to turn the view")
+                .font(.caption2).foregroundStyle(Palette.dim)
+                .offset(y: 16)
+        }
+    }
+
+    private func gauge<Art: View>(title: String, value: Double?, label: String?, compact: Bool = false,
+                                  @ViewBuilder art: () -> Art) -> some View {
         VStack(spacing: 10) {
             Text(title).font(.headline).foregroundStyle(Palette.dim)
-            art().frame(height: 120).animation(.easeOut(duration: 0.15), value: value)
+            if !compact {
+                art().frame(height: 120).animation(.easeOut(duration: 0.15), value: value)
+            }
             Readout(value: value.map { String(format: "%.1f", abs($0)) } ?? "–", unit: "°", size: 48)
             Text(label ?? " ").font(.caption).foregroundStyle(Palette.dim)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// Eases the drawn bike toward the latest reading, so ~10 Hz data moves smoothly.
+private final class TiltSmoother {
+    private var roll = 0.0, pitch = 0.0
+    private var last: Date?
+
+    func step(roll r: Double, pitch p: Double, at now: Date, instant: Bool) -> (roll: Double, pitch: Double) {
+        let dt = last.map { min(0.1, now.timeIntervalSince($0)) } ?? 1
+        last = now
+        let k = instant ? 1 : min(1, dt * 10)
+        roll += (r - roll) * k
+        pitch += (p - pitch) * k
+        return (roll, pitch)
     }
 }
 

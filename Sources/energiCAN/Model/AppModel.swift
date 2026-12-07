@@ -185,7 +185,8 @@ final class AppModel: ObservableObject {
     // MARK: - Demo mode
 
     @Published private(set) var demo: DemoBus.Scenario?
-    private var demoBus: DemoBus?
+    /// The running demo, for its rider controls (throttle, signals, lean).
+    private(set) var demoBus: DemoBus?
 
     /// Runs the app on simulated bike data instead of the dongle.
     func startDemo(_ scenario: DemoBus.Scenario) async {

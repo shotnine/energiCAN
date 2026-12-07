@@ -27,7 +27,7 @@ ELM327-compatible adapter) and works fully offline.
 - Range: the bike's estimate, or a conservative estimate based on your speed and recent riding
 - Cell spread, lowest/highest cell, battery and motor temperatures
 - **Trip page:** consumption graph, now/average consumption, torque, power, trip, since-charge and ride distances
-- **Tilt page:** roll and pitch from the bike's attitude sensor
+- **Tilt page:** roll and pitch from the bike's attitude sensor, on a 3D bike you can turn
 
 **Charge screen**
 - AC/DC session, cable lock status, power, current and pack voltage
@@ -40,7 +40,7 @@ ELM327-compatible adapter) and works fully offline.
 - Signal map import/export (`signals.json`) with a starter map for Energica
 - Bike clock sync, ride history, read-only fault codes, AT terminal
 - km/mi and °C/°F (tap a reading to switch), first-launch unit choice
-- **Demo mode**: a simulated bike, so you can explore everything without a dongle
+- **Demo mode**: a simulated bike, so you can explore everything without a dongle. Ride it with a virtual throttle and brake (power, consumption and range respond), tap beside the speed to work the turn signals, and drag the 3D bike to lean and pitch it
 
 ## Install
 
