@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.12",
+          "buildVersion": "32",
+          "date": "2026-12-07",
+          "localizedDescription": "**New in 1.0.12 (includes 1.0.11)**\n\n- **Motor rpm on the speedometer**, in a corner of your choice (Settings → Ride screen).\n- **Charge has its own tab.** The app switches to it when the bike is plugged in and back to Dash when unplugged.\n- **Choose your tabs** (Settings → Tab bar). Screens you turn off are listed at the top of Settings. The Sniffer is there by default.\n- **Dash header options:** put Ride/Charge and the live/demo button on one row, and/or hide the header a few seconds after going live so more of the dash fits. Tap the arrow at the top left to bring it back.\n- **Demo from the Connect screen:** pick Riding, AC charging or DC fast charging there.\n- **Demo throttle and brake** (from 1.0.11): ride the demo bike yourself. Speed, power, consumption and range respond, and ride mode and regen change how it behaves. Tap beside the speed to work the turn signals, or use hazards.\n- **3D bike on the tilt page** (from 1.0.11): follows your bike's lean and pitch. In the demo, drag it to lean and pitch it. Turn it off in Settings → Ride screen.\n\nAndroid APK attached as well.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.12/energiCAN-1.0.12.ipa",
+          "size": 5793208,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.10",
           "buildVersion": "30",
           "date": "2026-12-06",
@@ -50,6 +59,16 @@
     }
   ],
   "news": [
+    {
+      "title": "energiCAN 1.0.12",
+      "identifier": "release-1.0.12",
+      "caption": "New in 1.0.12 (includes 1.0.11)**",
+      "date": "2026-12-07",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.12"
+    },
     {
       "title": "energiCAN 1.0.10",
       "identifier": "release-1.0.10",
