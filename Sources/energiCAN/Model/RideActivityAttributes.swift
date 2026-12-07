@@ -3,7 +3,7 @@ import Foundation
 import ActivityKit
 
 /// What the Lock Screen / Dynamic Island Live Activity shows. Shared with the widget extension
-/// (AppStore/Widget), so keep it free of app-only types.
+/// (Sources/energiCANWidget links to this file), so keep it free of app-only types.
 struct RideActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         /// Range in the rider's unit (km or mi), already rounded.

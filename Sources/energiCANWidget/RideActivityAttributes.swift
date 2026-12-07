@@ -1,0 +1,1 @@
+../energiCAN/Model/RideActivityAttributes.swift

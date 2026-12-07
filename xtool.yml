@@ -3,3 +3,6 @@ bundleID: com.shotnine.energican
 product: energiCAN
 infoPath: Support/Info.plist
 iconPath: Support/AppIcon.png
+extensions:
+- product: energiCANWidget
+  infoPath: Support/energiCANWidget-Info.plist

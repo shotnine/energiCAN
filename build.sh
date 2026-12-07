@@ -17,6 +17,7 @@ if [[ "${1:-}" != "--same" ]]; then
   ver="$major.$minor.$patch"
   pb "$plist" "$ver" "$build" >/dev/null
 fi
+pb Support/energiCANWidget-Info.plist "$ver" "$build" >/dev/null   # the widget's version must match the app's
 echo "Building energiCAN $ver ($build)…"
 xtool dev build --ipa -c release
 cp xtool/energiCAN.ipa "xtool/energiCAN-$ver.ipa"

@@ -5,8 +5,8 @@ import ActivityKit
 
 /// Keeps the Lock Screen / Dynamic Island Live Activity in step with the bike.
 ///
-/// Only the App Store build has the widget extension that draws it (the sideloaded build
-/// can't carry one), so it's offered only when Info.plist says Live Activities are supported.
+/// The widget extension that draws it is Sources/energiCANWidget, in both the xtool and App Store
+/// builds. It's offered only when Info.plist says Live Activities are supported.
 /// Updates go out when a shown number changes, at most every 5 s, plus a refresh each minute
 /// so the stale marker doesn't appear while data is flowing.
 @MainActor
