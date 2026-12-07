@@ -15,6 +15,8 @@ struct RideActivityAttributes: ActivityAttributes {
         /// Energy left, kWh (nil when the rider hid it).
         var kWh: Double?
         var charging: Bool
+        /// "left", "right" or "hazard" while a turn signal is on (nil when off or hidden).
+        var signal: String? = nil
         var updated: Date
     }
 }

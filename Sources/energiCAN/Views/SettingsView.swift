@@ -75,6 +75,7 @@ struct SettingsView: View {
     @AppStorage("charge.skipConfirm") private var skipConfirm = false
     @AppStorage("liveActivity.enabled") private var liveActivity = false
     @AppStorage("liveActivity.energy") private var liveEnergy = true
+    @AppStorage("liveActivity.signals") private var liveSignals = true
     @AppStorage("screen.keepOn") private var keepOn = "always"
     @AppStorage("autoChargeView") private var autoChargeView = true
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
@@ -314,11 +315,12 @@ struct SettingsView: View {
                         Toggle("Range on Lock Screen", isOn: $liveActivity)
                         if liveActivity {
                             Toggle("Show energy left (kWh)", isOn: $liveEnergy)
+                            Toggle("Turn signals in Live Activity", isOn: $liveSignals)
                         }
                     } header: {
                         Text("Live Activity")
                     } footer: {
-                        Text("Shows range and charge on the Lock Screen and in the Dynamic Island while the app is connected. It updates when a number changes, at most every 5 seconds, and goes away 3 minutes after the bike stops reporting.")
+                        Text("Shows range and charge on the Lock Screen and in the Dynamic Island while the app is connected. It updates when a number changes, at most every 5 seconds, and goes away 3 minutes after the bike stops reporting. Turn signals show as a glowing arrow (or the hazard triangle) within a second or two; iOS doesn't let Live Activities blink.")
                     }
                     .onChange(of: liveActivity) { _, on in if !on { model.liveActivity.end() } }
                 }

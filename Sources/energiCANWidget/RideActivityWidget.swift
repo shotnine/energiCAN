@@ -18,15 +18,23 @@ struct RideActivityWidget: Widget {
             let s = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label(socText(s), systemImage: s.charging ? "bolt.fill" : "battery.75")
-                        .font(.title3.weight(.bold).monospacedDigit())
-                        .foregroundStyle(.green)
+                    HStack(spacing: 8) {
+                        if s.signalsLeft { SignalGlow(left: true, size: 22) }
+                        Label(socText(s), systemImage: s.charging ? "bolt.fill" : "battery.75")
+                            .font(.title3.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.green)
+                    }
+                    .animation(.easeInOut(duration: 0.8), value: s.signal)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 0) {
-                        Text(rangeText(s)).font(.title3.weight(.bold).monospacedDigit())
-                        Text(s.rangeKind == "safe" ? "safe range" : "range").font(.caption2).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text(rangeText(s)).font(.title3.weight(.bold).monospacedDigit())
+                            Text(s.rangeKind == "safe" ? "safe range" : "range").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if s.signalsRight { SignalGlow(left: false, size: 22) }
                     }
+                    .animation(.easeInOut(duration: 0.8), value: s.signal)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     if let k = s.kWh {
@@ -34,11 +42,38 @@ struct RideActivityWidget: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: s.charging ? "bolt.fill" : "bolt.circle").foregroundStyle(.green)
+                // Left (or hazard) signal replaces the bolt; right signal replaces the range.
+                Group {
+                    if s.signalsLeft {
+                        SignalGlow(left: true, size: 14)
+                    } else {
+                        Image(systemName: s.charging ? "bolt.fill" : "bolt.circle").foregroundStyle(.green)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.8), value: s.signal)
             } compactTrailing: {
-                Text(rangeText(s)).font(.caption.weight(.semibold).monospacedDigit())
+                Group {
+                    if s.signalsRight {
+                        SignalGlow(left: false, size: 14)
+                    } else {
+                        Text(rangeText(s)).font(.caption.weight(.semibold).monospacedDigit())
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.8), value: s.signal)
             } minimal: {
-                Text(s.range.map(String.init) ?? "–").font(.caption2.weight(.bold).monospacedDigit())
+                Group {
+                    if s.signal == "hazard" {
+                        SignalGlow(hazard: true, size: 12)
+                    } else if let sig = s.signal {
+                        SignalGlow(left: sig == "left", size: 12)
+                    } else {
+                        Text(s.range.map(String.init) ?? "–").font(.caption2.weight(.bold).monospacedDigit())
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.8), value: s.signal)
             }
         }
     }
@@ -50,6 +85,7 @@ private struct LockScreenView: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 18) {
+            if state.signalsLeft { SignalGlow(left: true, size: 30) }
             Image(systemName: state.charging ? "bolt.fill" : "bolt.circle.fill")
                 .font(.system(size: 34, weight: .bold))
                 .foregroundStyle(.green)
@@ -68,7 +104,9 @@ private struct LockScreenView: View {
                 Text(stale ? "No data" : state.updated.formatted(date: .omitted, time: .shortened))
                     .font(.caption2).foregroundStyle(stale ? .orange : .secondary)
             }
+            if state.signalsRight { SignalGlow(left: false, size: 30) }
         }
+        .animation(.easeInOut(duration: 0.8), value: state.signal)
         .foregroundStyle(.white)
         .padding(16)
     }
@@ -81,4 +119,35 @@ private func rangeText(_ s: RideActivityAttributes.ContentState) -> String {
 
 private func socText(_ s: RideActivityAttributes.ContentState) -> String {
     s.soc.map { "\($0)%" } ?? "–"
+}
+
+private extension RideActivityAttributes.ContentState {
+    /// Hazards light both sides.
+    var signalsLeft: Bool { signal == "left" || signal == "hazard" }
+    var signalsRight: Bool { signal == "right" || signal == "hazard" }
+}
+
+/// A turn-signal arrow (or the hazard triangle) sitting in a soft orange glow. Live Activities
+/// can't loop animations, so it glows steadily and fades and swells in and out as it changes.
+private struct SignalGlow: View {
+    var left = true
+    var hazard = false
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: hazard ? "exclamationmark.triangle.fill"
+                                 : left ? "arrowtriangle.left.fill" : "arrowtriangle.right.fill")
+            .font(.system(size: size, weight: .heavy))
+            .foregroundStyle(Color.orange)
+            .shadow(color: .orange.opacity(0.9), radius: size * 0.25)
+            .shadow(color: .orange.opacity(0.6), radius: size * 0.6)
+            .background {
+                Circle()
+                    .fill(RadialGradient(colors: [.orange.opacity(0.45), .orange.opacity(0)],
+                                         center: .center, startRadius: 0, endRadius: size * 1.1))
+                    .frame(width: size * 2.2, height: size * 2.2)
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.5)))
+            .accessibilityLabel(hazard ? "Hazard lights on" : left ? "Left signal on" : "Right signal on")
+    }
 }

@@ -37,6 +37,7 @@ ELM327-compatible adapter) and works fully offline.
 
 **Also**
 - Charge gets its own tab; choose which screens sit in the tab bar and which move into Settings (the Sniffer lives there by default)
+- **Live Activity** (iPhone) / ongoing notification (Android): range, charge and energy left on the Lock Screen and in the Dynamic Island, with a glowing turn-signal or hazard indicator
 - Optional one-row dash header, and a header that tucks itself away a few seconds after going live
 - Sniffer with filters, byte-change highlighting, CSV recording and a signal editor
 - Signal map import/export (`signals.json`) with a starter map for Energica

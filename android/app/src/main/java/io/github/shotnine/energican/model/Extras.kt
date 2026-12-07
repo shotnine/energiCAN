@@ -98,6 +98,7 @@ object Notifier {
 /** Keeps the ongoing range notification in step: on change, at most every 5 s, gone 3 min after data stops. */
 class LiveNotification {
     private var last = ""
+    private var lastSignal = ""
     private var lastSent = 0.0
     private var lastData = 0.0
     private var shown = false
@@ -115,19 +116,25 @@ class LiveNotification {
         val showEnergy = Prefs.bool("liveActivity.energy", true).value
         val r = range?.let { "%.0f %s".format(if (miles) it / 1.609344 else it, if (miles) "mi" else "km") } ?: "–"
         val safe = Prefs.bool("range.conservative", false).value
-        val title = (if (model.charging.state.session.charging) "⚡ " else "") + (if (safe) "Safe range $r" else "Range $r")
+        val signal = if (!Prefs.bool("liveActivity.signals", true).value) "" else when (model.blinker) {
+            AppModel.Blinker.LEFT -> "◀ Left · "; AppModel.Blinker.RIGHT -> "Right ▶ · "
+            AppModel.Blinker.HAZARD -> "⚠ Hazards · "; AppModel.Blinker.OFF -> ""
+        }
+        val title = signal + (if (model.charging.state.session.charging) "⚡ " else "") + (if (safe) "Safe range $r" else "Range $r")
         val sub = listOfNotNull(soc?.let { "%.0f %%".format(it) },
             if (showEnergy) model.remainingKWh?.let { "%.1f kWh left".format(it) } else null).joinToString(" · ")
         val key = "$title|$sub"
-        if ((key != last && now - lastSent >= 5) || now - lastSent >= 60) {
-            last = key; lastSent = now; shown = true
+        // A turn signal going on or off goes out at once (at most once a second); other changes wait 5 s.
+        val signalChanged = signal != lastSignal
+        if ((signalChanged && now - lastSent >= 1) || (key != last && now - lastSent >= 5) || now - lastSent >= 60) {
+            last = key; lastSignal = signal; lastSent = now; shown = true
             Notifier.live(title, sub)
         }
     }
 
     fun end() {
         if (!shown) return
-        shown = false; last = ""
+        shown = false; last = ""; lastSignal = ""
         Notifier.endLive()
     }
 }
