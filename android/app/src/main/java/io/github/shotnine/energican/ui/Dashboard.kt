@@ -470,7 +470,7 @@ private fun RideDash(model: AppModel) {
                 }
             }
         }
-        HorizontalPager(pager, verticalAlignment = Alignment.Top, beyondViewportPageCount = 0, userScrollEnabled = !editing) { i ->
+        HorizontalPager(pager, verticalAlignment = Alignment.Top, beyondViewportPageCount = 0, userScrollEnabled = !editing && !BikeTouch.held) { i ->
             when (pages.getOrNull(i)) {
                 "trip" -> TripPage(model)
                 "tilt" -> TiltPage(model)
@@ -713,6 +713,11 @@ private fun SpeedBlock(model: AppModel) {
             if (showSource) Footnote(AppModel.speedSources.firstOrNull { it.first == source }?.second?.lowercase() ?: "")
         }
     }
+}
+
+/** Set while a finger is on the 3D bike, so its drags don't swipe pages. */
+object BikeTouch {
+    var held by mutableStateOf(false)
 }
 
 /** A small value in a corner of the speed readout, such as throttle % or rpm. */
@@ -976,7 +981,17 @@ private fun TiltPage(model: AppModel) {
                 val shownRoll by animateFloatAsState((roll ?: 0.0).toFloat(), spec, label = "roll")
                 val shownPitch by animateFloatAsState((pitch ?: 0.0).toFloat(), spec, label = "pitch")
                 var drag by remember { mutableStateOf(Offset.Zero) }
-                Box(Modifier.fillMaxWidth().height(230.dp).pointerInput(bus) {
+                Box(Modifier.fillMaxWidth().height(230.dp).pointerInput(Unit) {
+                    // While a finger is on the bike, the pager doesn't swipe pages.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        BikeTouch.held = true
+                        try {
+                            do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial) }
+                            while (e.changes.any { it.pressed })
+                        } finally { BikeTouch.held = false }
+                    }
+                }.pointerInput(bus) {
                     // Outside the demo only sideways drags turn the view, so the page still scrolls.
                     if (bus == null) detectHorizontalDragGestures { change, dx -> change.consume(); yaw -= dx / density / 2 }
                     else detectDragGestures(

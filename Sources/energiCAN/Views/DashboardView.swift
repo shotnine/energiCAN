@@ -604,6 +604,7 @@ private struct RideDash: View {
         .contentShape(Rectangle())
         .simultaneousGesture(
             DragGesture(minimumDistance: 30).onEnded { v in
+                guard Date() > BikeTouch.until else { return }   // a drag on the 3D bike isn't a page swipe
                 let dx = v.translation.width, dy = v.translation.height
                 guard !editingLayout, abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
                 withAnimation(.easeOut(duration: 0.25)) {
@@ -1217,6 +1218,7 @@ private struct TiltPage: View {
         // Demo: the bike takes every drag. Otherwise sideways drags turn the view alongside scrolling.
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { g in
+                BikeTouch.until = Date().addingTimeInterval(0.5)
                 guard let bus = demoBus else { return }
                 let r = max(-60, min(60, g.translation.width / 2.5))
                 let p = max(-10, min(10, g.translation.height / 12))
@@ -1225,16 +1227,18 @@ private struct TiltPage: View {
                 bus.pitchOverride = p
             }
             .onEnded { _ in
+                BikeTouch.until = Date().addingTimeInterval(0.3)
                 demoBus?.leanOverride = nil
                 demoBus?.pitchOverride = nil
                 held = nil
             }, including: demoBus != nil ? .all : .subviews)
         .simultaneousGesture(DragGesture(minimumDistance: 8)
             .onChanged { g in
+                BikeTouch.until = Date().addingTimeInterval(0.5)
                 if dragYaw == nil { dragYaw = yaw }
                 yaw = (dragYaw ?? yaw) - g.translation.width / 2
             }
-            .onEnded { _ in dragYaw = nil }, including: demoBus == nil ? .all : .subviews)
+            .onEnded { _ in dragYaw = nil; BikeTouch.until = Date().addingTimeInterval(0.3) }, including: demoBus == nil ? .all : .subviews)
         .overlay(alignment: .bottom) {
             Text(demoBus != nil ? "Drag the bike: sideways to lean, up or down to pitch" : "Drag to turn the view")
                 .font(.caption2).foregroundStyle(Palette.dim)
@@ -1259,6 +1263,11 @@ private struct TiltPage: View {
 }
 
 /// Eases the drawn bike toward the latest reading, so ~10 Hz data moves smoothly.
+/// Until when a drag on the 3D bike blocks the ride screen's page swipe.
+enum BikeTouch {
+    static var until = Date.distantPast
+}
+
 private final class TiltSmoother {
     private var roll = 0.0, pitch = 0.0
     private var last: Date?
