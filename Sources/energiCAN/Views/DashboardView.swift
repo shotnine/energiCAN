@@ -1220,8 +1220,8 @@ private struct TiltPage: View {
             .onChanged { g in
                 BikeTouch.until = Date().addingTimeInterval(0.5)
                 guard let bus = demoBus else { return }
-                let r = max(-60, min(60, g.translation.width / 2.5))
-                let p = max(-10, min(10, g.translation.height / 12))
+                let r = max(-60, min(60, Double(g.translation.width) / 2.5))
+                let p = max(-10, min(10, Double(g.translation.height) / 12))
                 held = (r, p)
                 bus.leanOverride = r
                 bus.pitchOverride = p
