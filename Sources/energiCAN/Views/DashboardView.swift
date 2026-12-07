@@ -5,6 +5,9 @@ import SwiftUI
 struct DashboardView: View {
     enum Mode: Hashable { case ride, charge }
 
+    /// Set when Ride and Charge have their own tabs, so this screen shows only one.
+    var fixedMode: Mode? = nil
+
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var transport: BLETransport
     @EnvironmentObject var elm: ELM327
@@ -13,7 +16,15 @@ struct DashboardView: View {
     @State private var mode: Mode = .ride
     @State private var userPickedMode = false
     @AppStorage("autoChargeView") private var autoCharge = true
+    @AppStorage("dash.compactHeader") private var compactHeader = false
+    @AppStorage("dash.autoHideHeader") private var autoHideHeader = false
+    @AppStorage("dash.autoHideSeconds") private var autoHideSeconds = 5.0
+    @State private var headerHidden = false
+    @State private var reveals = 0
     @State private var error: String?
+
+    private var current: Mode { fixedMode ?? mode }
+    private var active: Bool { model.demo != nil || model.dashboardStreaming }
 
     var body: some View {
         NavigationStack {
@@ -22,20 +33,23 @@ struct DashboardView: View {
                     if signals.signals.isEmpty {
                         EmptyMapCard()
                     } else {
-                        Picker("View", selection: Binding(
-                            get: { mode },
-                            set: { mode = $0; userPickedMode = true }
-                        )) {
-                            Text("Ride").tag(Mode.ride)
-                            Text("Charge").tag(Mode.charge)
+                        if !headerHidden {
+                            Group {
+                                if compactHeader {
+                                    compactRow
+                                } else {
+                                    if fixedMode == nil { modePicker }
+                                    streamControl
+                                }
+                            }
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                            // Touching the controls restarts the hide timer, so a menu isn't pulled away mid-choice.
+                            .simultaneousGesture(TapGesture().onEnded { reveals += 1 })
                         }
-                        .pickerStyle(.segmented)
-
-                        streamControl
-                        if mode == .ride, model.demo == .riding, let bus = model.demoBus {
-                            DemoRiderControls(bus: bus)
+                        if current == .ride, model.demo == .riding, let bus = model.demoBus {
+                            DemoRiderControls(bus: bus, showHint: !headerHidden)
                         }
-                        if mode == .ride { RideDash() } else { ChargeDash() }
+                        if current == .ride { RideDash() } else { ChargeDash() }
 
                         NavigationLink {
                             AllSignalsView()
@@ -52,20 +66,96 @@ struct DashboardView: View {
                 .padding()
             }
             .background(Color.black.ignoresSafeArea())
-            .navigationTitle(mode == .ride ? "Ride" : "Charge")
+            .navigationTitle(current == .ride ? "Ride" : "Charge")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { ConnectionButton() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if headerHidden {
+                        Button {
+                            withAnimation { headerHidden = false }
+                            reveals += 1
+                        } label: {
+                            Image(systemName: "chevron.down.circle")
+                        }
+                        .accessibilityLabel("Show the top controls")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { ConnectionButton() }
+            }
+            .task(id: "\(autoHideHeader)-\(active)-\(reveals)-\(signals.signals.isEmpty)") {
+                // Tuck the controls away a few seconds after going live or starting a demo.
+                guard autoHideHeader, active, !signals.signals.isEmpty else {
+                    if headerHidden { withAnimation { headerHidden = false } }
+                    return
+                }
+                try? await Task.sleep(for: .seconds(max(2, autoHideSeconds)))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.3)) { headerHidden = true }
+            }
             .onChange(of: charging.state.session) { _, s in
                 // Follow the bike: plugged in → Charge view, unplugged → Ride. A new plug-in
                 // or unplug overrides an earlier manual pick.
-                guard autoCharge else { return }
+                guard autoCharge, fixedMode == nil else { return }
                 userPickedMode = false
                 mode = (s == .ac || s == .dc) ? .charge : .ride
             }
             .onAppear {
-                guard autoCharge, !userPickedMode else { return }
+                guard autoCharge, fixedMode == nil, !userPickedMode else { return }
                 let s = charging.state.session
                 if s == .ac || s == .dc { mode = .charge }
+            }
+        }
+    }
+
+    private var modePicker: some View {
+        Picker("View", selection: Binding(
+            get: { mode },
+            set: { mode = $0; userPickedMode = true; reveals += 1 }
+        )) {
+            Text("Ride").tag(Mode.ride)
+            Text("Charge").tag(Mode.charge)
+        }
+        .pickerStyle(.segmented)
+    }
+
+    private var demoMenu: some View {
+        ForEach(DemoBus.Scenario.allCases) { sc in
+            Button(sc.label) { Task { await model.startDemo(sc) } }
+        }
+    }
+
+    private func goLive() {
+        Task {
+            do { try await model.startDashboardStream(); error = nil }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+
+    /// Ride/Charge and the live or demo control on one line.
+    private var compactRow: some View {
+        HStack(spacing: 10) {
+            if fixedMode == nil { modePicker.frame(maxWidth: 200) }
+            Spacer(minLength: 0)
+            if let demo = model.demo {
+                Menu {
+                    Section("Switch demo") { demoMenu }
+                    Button("End demo", role: .destructive) { model.stopDemo() }
+                } label: {
+                    Label("Demo · \(demo.label)", systemImage: "play.rectangle")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.yellow)
+                        .lineLimit(1)
+                }
+            } else if model.dashboardStreaming {
+                LiveIndicator()
+                Button("Stop") { Task { await model.stopStreaming() } }
+                    .buttonStyle(.bordered)
+            } else if transport.isReady {
+                Button("Go live", action: goLive)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(elm.mode == .busy)
+            } else {
+                Menu("Demo") { demoMenu }
+                    .buttonStyle(.bordered)
             }
         }
     }
@@ -76,11 +166,7 @@ struct DashboardView: View {
                 Label("Demo · \(demo.label)", systemImage: "play.rectangle")
                     .font(.footnote.weight(.semibold)).foregroundStyle(.yellow)
                 Spacer()
-                Menu("Switch") {
-                    ForEach(DemoBus.Scenario.allCases) { sc in
-                        Button(sc.label) { Task { await model.startDemo(sc) } }
-                    }
-                }
+                Menu("Switch") { demoMenu }
                 Button("End demo") { model.stopDemo() }
                     .buttonStyle(.bordered)
             } else if model.dashboardStreaming {
@@ -92,21 +178,12 @@ struct DashboardView: View {
                 Text(transport.isReady ? "Dongle connected" : "Dongle not connected")
                     .font(.footnote).foregroundStyle(.secondary)
                 Spacer()
-                Button("Go live") {
-                    Task {
-                        do { try await model.startDashboardStream(); error = nil }
-                        catch { self.error = error.localizedDescription }
-                    }
-                }
+                Button("Go live", action: goLive)
                 .buttonStyle(.borderedProminent)
                 .disabled(!transport.isReady || elm.mode == .busy)
                 if !transport.isReady {
-                    Menu("Demo") {
-                        ForEach(DemoBus.Scenario.allCases) { sc in
-                            Button(sc.label) { Task { await model.startDemo(sc) } }
-                        }
-                    }
-                    .buttonStyle(.bordered)
+                    Menu("Demo") { demoMenu }
+                        .buttonStyle(.bordered)
                 }
             }
         }
@@ -117,6 +194,7 @@ struct DashboardView: View {
 /// and the bike is leaned by dragging it on the tilt page.
 private struct DemoRiderControls: View {
     @ObservedObject var bus: DemoBus
+    var showHint = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -157,8 +235,10 @@ private struct DemoRiderControls: View {
                     hazardButton
                 }
             }
-            Text("Tap beside the speed to signal. Drag the bike on the tilt page to lean it.")
-                .font(.caption2).foregroundStyle(Palette.dim)
+            if showHint {
+                Text("Tap beside the speed to signal. Drag the bike on the tilt page to lean it.")
+                    .font(.caption2).foregroundStyle(Palette.dim)
+            }
         }
         .padding(12)
         .background(Color.yellow.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
@@ -458,6 +538,7 @@ private struct RideDash: View {
     @AppStorage("ride.tripPage") private var tripPage = true
     @AppStorage("ride.tiltPage") private var tiltPage = true
     @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
+    @AppStorage("ride.rpmCorner") private var rpmCorner = "off"
     @AppStorage("ride.showBlinkers") private var showBlinkers = true
     @AppStorage("ride.countersPage") private var countersPage = true
     @AppStorage("ride.layout") private var layoutOrder = ""
@@ -739,17 +820,10 @@ private struct RideDash: View {
                     .overlay {
                         if showBlinkers { BlinkerArrows() }
                     }
-                    .overlay(alignment: cornerAlignment) {
-                        if throttleCorner != "off" {
-                            VStack(spacing: 0) {
-                                Text(model.throttlePct.map { String(format: "%.0f%%", $0) } ?? "–")
-                                    .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
-                                Text("throttle").font(.caption2).foregroundStyle(Palette.dim)
-                            }
-                            .padding(6)
-                            .accessibilityLabel("Throttle \(Int(model.throttlePct ?? 0)) percent")
-                        }
-                    }
+                    .overlay(alignment: .topLeading) { cornerReadouts("topLeading") }
+                    .overlay(alignment: .topTrailing) { cornerReadouts("topTrailing") }
+                    .overlay(alignment: .bottomLeading) { cornerReadouts("bottomLeading") }
+                    .overlay(alignment: .bottomTrailing) { cornerReadouts("bottomTrailing") }
                     .contentShape(Rectangle())
                     .onTapGesture { useMiles.toggle() }
                     .accessibilityAddTraits(.isButton)
@@ -846,13 +920,31 @@ private struct RideDash: View {
         return .white
     }
 
-    private var cornerAlignment: Alignment {
-        switch throttleCorner {
-        case "topLeading": .topLeading
-        case "bottomLeading": .bottomLeading
-        case "bottomTrailing": .bottomTrailing
-        default: .topTrailing
+    /// The small throttle and rpm readouts sharing a corner of the speed.
+    @ViewBuilder
+    private func cornerReadouts(_ corner: String) -> some View {
+        let throttle = throttleCorner == corner, rpm = rpmCorner == corner
+        if throttle || rpm {
+            VStack(alignment: corner.hasSuffix("Leading") ? .leading : .trailing, spacing: 4) {
+                if throttle {
+                    cornerReadout(model.throttlePct.map { String(format: "%.0f%%", $0) } ?? "–", label: "throttle")
+                        .accessibilityLabel("Throttle \(Int(model.throttlePct ?? 0)) percent")
+                }
+                if rpm {
+                    cornerReadout(model.motorRpm.map { String(format: "%.0f", $0) } ?? "–", label: "rpm")
+                        .accessibilityLabel("Motor \(Int(model.motorRpm ?? 0)) rpm")
+                }
+            }
+            .padding(6)
         }
+    }
+
+    private func cornerReadout(_ value: String, label: String) -> some View {
+        VStack(spacing: 0) {
+            Text(value).font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+            Text(label).font(.caption2).foregroundStyle(Palette.dim)
+        }
+        .accessibilityElement(children: .ignore)
     }
 
     private var speedText: String {

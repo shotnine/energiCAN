@@ -59,7 +59,7 @@ import io.github.shotnine.energican.model.SignalRole
 import kotlinx.coroutines.launch
 
 @Composable
-fun SnifferScreen(model: AppModel, nav: Nav) {
+fun SnifferScreen(model: AppModel, nav: Nav, onBack: (() -> Unit)? = null) {
     var editing by remember { mutableStateOf<SignalDef?>(null) }
     editing?.let { SignalEditor(model, it) { editing = null }; return }
     nav.top?.let { top ->
@@ -74,7 +74,7 @@ fun SnifferScreen(model: AppModel, nav: Nav) {
     val id = model.sniffId.value; val mask = model.sniffMask.value
     val filterLabel = if (id.isBlank()) "All IDs" else if (mask.isBlank()) "ID $id" else "$id/$mask"
     Column(Modifier.fillMaxSize()) {
-        Bar("Sniffer", actions = {
+        Bar("Sniffer", onBack, actions = {
             IconButton({ frames.clear() }) { Icon(Icons.Default.Delete, "Clear") }
             ConnectionButton(model)
         })

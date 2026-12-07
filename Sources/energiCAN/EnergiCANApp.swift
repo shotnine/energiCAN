@@ -54,19 +54,96 @@ struct RootView: View {
             }
     }
 
+    @EnvironmentObject private var charging: ChargeController
+    @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
+    @AppStorage("autoChargeView") private var autoCharge = true
+    @State private var selection = AppTab.dash
+
     private var tabs: some View {
-        TabView {
-            DashboardView()
+        let shown = AppTab.shown(tabsShown)
+        return TabView(selection: $selection) {
+            DashboardView(fixedMode: shown.contains(.charge) ? .ride : nil)
                 .tabItem { Label("Dash", systemImage: "gauge.with.dots.needle.67percent") }
-            SnifferView()
-                .tabItem { Label("Sniffer", systemImage: "waveform.path.ecg") }
-            RideView()
-                .tabItem { Label("Rides", systemImage: "road.lanes") }
-            DiagnosticsView()
-                .tabItem { Label("Diagnostics", systemImage: "stethoscope") }
+                .tag(AppTab.dash)
+            if shown.contains(.charge) {
+                DashboardView(fixedMode: .charge)
+                    .tabItem { Label("Charge", systemImage: "bolt.batteryblock") }
+                    .tag(AppTab.charge)
+            }
+            if shown.contains(.sniffer) {
+                SnifferView()
+                    .tabItem { Label("Sniffer", systemImage: "waveform.path.ecg") }
+                    .tag(AppTab.sniffer)
+            }
+            if shown.contains(.rides) {
+                RideView()
+                    .tabItem { Label("Rides", systemImage: "road.lanes") }
+                    .tag(AppTab.rides)
+            }
+            if shown.contains(.diagnostics) {
+                DiagnosticsView()
+                    .tabItem { Label("Diagnostics", systemImage: "stethoscope") }
+                    .tag(AppTab.diagnostics)
+            }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(AppTab.settings)
         }
+        .onChange(of: charging.state.session) { _, s in
+            // Follow the bike between the Dash and Charge tabs when Charge has its own tab.
+            guard autoCharge, AppTab.shown(tabsShown).contains(.charge) else { return }
+            let plugged = s == .ac || s == .dc
+            if plugged, selection == .dash { selection = .charge }
+            if !plugged, selection == .charge { selection = .dash }
+        }
+        .onChange(of: tabsShown) { _, _ in
+            if !AppTab.shown(tabsShown).contains(selection) { selection = .settings }
+        }
+    }
+}
+
+/// The bottom tabs. Dash and Settings are always there; the rest can move into Settings.
+enum AppTab: String, CaseIterable, Identifiable {
+    case dash, charge, sniffer, rides, diagnostics, settings
+    var id: String { rawValue }
+
+    static let optional: [AppTab] = [.charge, .sniffer, .rides, .diagnostics]
+    static let defaultShown = "charge,rides,diagnostics"
+
+    static func shown(_ stored: String) -> Set<AppTab> {
+        Set(stored.split(separator: ",").compactMap { AppTab(rawValue: String($0)) }).union([.dash, .settings])
+    }
+
+    var title: String {
+        switch self {
+        case .dash: "Dash"
+        case .charge: "Charge"
+        case .sniffer: "Sniffer"
+        case .rides: "Rides"
+        case .diagnostics: "Diagnostics"
+        case .settings: "Settings"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .dash: "gauge.with.dots.needle.67percent"
+        case .charge: "bolt.batteryblock"
+        case .sniffer: "waveform.path.ecg"
+        case .rides: "road.lanes"
+        case .diagnostics: "stethoscope"
+        case .settings: "gearshape"
+        }
+    }
+}
+
+/// A NavigationStack, unless the screen is being pushed inside another one.
+struct NavRoot<Content: View>: View {
+    var embedded: Bool
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if embedded { content } else { NavigationStack { content } }
     }
 }
 
@@ -205,6 +282,7 @@ struct ConnectionButton: View {
 struct ConnectSheet: View {
     @EnvironmentObject var transport: BLETransport
     @EnvironmentObject var elm: ELM327
+    @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -244,6 +322,29 @@ struct ConnectSheet: View {
                 }
                 if let e = transport.lastError {
                     Section { Text(e).foregroundStyle(.orange) }
+                }
+                Section {
+                    if let demo = model.demo {
+                        LabeledContent("Running", value: demo.label)
+                    }
+                    if !transport.isReady || model.demo != nil {
+                        ForEach(DemoBus.Scenario.allCases) { sc in
+                            Button {
+                                Task { await model.startDemo(sc) }
+                                dismiss()
+                            } label: {
+                                Label(sc.label, systemImage: "play.rectangle")
+                            }
+                            .disabled(model.demo == sc)
+                        }
+                    }
+                    if model.demo != nil {
+                        Button("End demo", role: .destructive) { model.stopDemo() }
+                    }
+                } header: {
+                    Text("Demo")
+                } footer: {
+                    Text("No bike nearby? A demo plays made-up data through the whole app.")
                 }
             }
             .navigationTitle("OBD dongle")

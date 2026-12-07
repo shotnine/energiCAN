@@ -21,7 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Route
@@ -99,11 +101,41 @@ fun Root(model: AppModel, activity: MainActivity) {
     }
 }
 
+/** The bottom tabs. Dash and Settings are always there; the rest can move into Settings. */
+enum class AppTab(val title: String, val icon: ImageVector) {
+    DASH("Dash", Icons.Default.Speed), CHARGE("Charge", Icons.Default.BatteryChargingFull),
+    SNIFFER("Sniffer", Icons.Default.MonitorHeart), RIDES("Rides", Icons.Default.Route),
+    DIAGNOSTICS("Diagnostics", Icons.Default.MedicalServices), SETTINGS("Settings", Icons.Default.Settings);
+
+    val key get() = name.lowercase()
+
+    companion object {
+        val optional = listOf(CHARGE, SNIFFER, RIDES, DIAGNOSTICS)
+        const val DEFAULT_SHOWN = "charge,rides,diagnostics"
+        fun shown(stored: String): List<AppTab> {
+            val keys = stored.split(",").toSet()
+            return entries.filter { it == DASH || it == SETTINGS || it.key in keys }
+        }
+        fun store(list: Collection<AppTab>) = optional.filter { it in list }.joinToString(",") { it.key }
+    }
+}
+
 @Composable
 private fun Tabs(model: AppModel, activity: MainActivity) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    val navs = remember { List(5) { Nav() } }
-    val nav = navs[tab]
+    val tabsShown by Prefs.string("tabs.shown", AppTab.DEFAULT_SHOWN)
+    val autoCharge by Prefs.bool("autoChargeView", true)
+    val shown = AppTab.shown(tabsShown)
+    var tabKey by rememberSaveable { mutableStateOf(AppTab.DASH.key) }
+    val tab = shown.firstOrNull { it.key == tabKey } ?: AppTab.SETTINGS
+    val navs = remember { AppTab.entries.associateWith { Nav() } }
+    val nav = navs.getValue(tab)
+    val session = model.charging.state.session
+    LaunchedEffect(session) {
+        // Follow the bike between the Dash and Charge tabs when Charge has its own tab.
+        if (!autoCharge || AppTab.CHARGE !in AppTab.shown(tabsShown)) return@LaunchedEffect
+        if (session.charging && tabKey == AppTab.DASH.key) tabKey = AppTab.CHARGE.key
+        if (!session.charging && tabKey == AppTab.CHARGE.key) tabKey = AppTab.DASH.key
+    }
     BackHandler(enabled = nav.stack.isNotEmpty()) { nav.pop() }
     Scaffold(
         containerColor = Color.Black,
@@ -111,24 +143,22 @@ private fun Tabs(model: AppModel, activity: MainActivity) {
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF111111)) {
-                listOf(
-                    Triple("Dash", Icons.Default.Speed, 0), Triple("Sniffer", Icons.Default.MonitorHeart, 1),
-                    Triple("Rides", Icons.Default.Route, 2), Triple("Diagnostics", Icons.Default.MedicalServices, 3),
-                    Triple("Settings", Icons.Default.Settings, 4),
-                ).forEach { (label, icon, i) ->
-                    NavigationBarItem(selected = tab == i, onClick = { if (tab == i) navs[i].stack.clear() else tab = i },
-                        icon = { Icon(icon, label) }, label = { Text(label, fontSize = 11.sp, maxLines = 1) })
+                shown.forEach { t ->
+                    NavigationBarItem(selected = tab == t, onClick = { if (tab == t) navs.getValue(t).stack.clear() else tabKey = t.key },
+                        icon = { Icon(t.icon, t.title) }, label = { Text(t.title, fontSize = 11.sp, maxLines = 1) })
                 }
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad)) {
+            val chargeTab = AppTab.CHARGE in shown
             when (tab) {
-                0 -> DashboardScreen(model, nav)
-                1 -> SnifferScreen(model, nav)
-                2 -> RidesScreen(model, nav, activity)
-                3 -> DiagnosticsScreen(model, nav)
-                else -> SettingsScreen(model, nav, activity)
+                AppTab.DASH -> DashboardScreen(model, nav, fixedCharge = if (chargeTab) false else null)
+                AppTab.CHARGE -> DashboardScreen(model, nav, fixedCharge = true)
+                AppTab.SNIFFER -> SnifferScreen(model, nav)
+                AppTab.RIDES -> RidesScreen(model, nav, activity)
+                AppTab.DIAGNOSTICS -> DiagnosticsScreen(model, nav)
+                AppTab.SETTINGS -> SettingsScreen(model, nav, activity)
             }
         }
     }
@@ -231,7 +261,7 @@ private fun ConnectSheet(model: AppModel, onClose: () -> Unit) {
     LaunchedEffect(t.state) { if (t.state == BleTransport.State.READY && t.connectedName != null) { /* stay open to show info */ } }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { t.stopScan() } }
     ModalBottomSheet(onDismissRequest = onClose, containerColor = Color(0xFF111111)) {
-        Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("OBD dongle", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (t.state == BleTransport.State.SCANNING) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -262,6 +292,22 @@ private fun ConnectSheet(model: AppModel, onClose: () -> Unit) {
                 if (t.discovered.isEmpty()) Footnote("Searching…", modifier = Modifier.padding(16.dp))
             }
             t.lastError?.let { Footnote(it, color = Palette.high, modifier = Modifier.padding(20.dp)) }
+            if (!t.isReady || model.demo != null) {
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                Group("Demo", footer = "No bike nearby? A demo plays made-up data through the whole app.") {
+                    io.github.shotnine.energican.model.DemoBus.Scenario.entries.forEach { sc ->
+                        val running = model.demo == sc
+                        Row(Modifier.fillMaxWidth().clickable(enabled = !running) { scope.launch { model.startDemo(sc) }; onClose() }
+                            .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PlayArrow, null, tint = if (running) Palette.dim else Palette.yellow)
+                            Spacer(Modifier.width(12.dp))
+                            Text(sc.label, Modifier.weight(1f), color = if (running) Palette.dim else Color.Unspecified)
+                            if (running) Footnote("Running")
+                        }
+                    }
+                    if (model.demo != null) ActionRow("End demo", color = Palette.hot) { model.stopDemo() }
+                }
+            }
             if (!t.isReady && t.state != BleTransport.State.SCANNING) {
                 OutlinedButton({ t.startScan() }, Modifier.padding(16.dp).fillMaxWidth()) { Text("Scan again") }
             }

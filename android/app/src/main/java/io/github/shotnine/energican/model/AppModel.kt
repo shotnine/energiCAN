@@ -62,6 +62,7 @@ class AppModel(context: Context) {
     var rollDeg: Double? = null; private set
     var pitchDeg: Double? = null; private set
     var throttlePct: Double? = null; private set
+    var motorRpm: Double? = null; private set
     var torqueNm: Double? = null; private set
     var inGo by mutableStateOf(false); private set
     var needsLockCheck by mutableStateOf(true)
@@ -137,6 +138,7 @@ class AppModel(context: Context) {
             if (go != inGo) inGo = go
         }
         if (f.id == 0x109 && d.size >= 2) throttlePct = ((d[1] shl 8) or d[0]) / 10.0
+        if (f.id == 0x104 && d.size >= 8) motorRpm = (((d[5] or (d[6] shl 8) or (d[7] shl 16)) shr 7) and 0x7FFF) * 4.0   // bits 47-61, rpm / 4
         if (f.id == 0x02C && d.size >= 4) torqueNm = le16s(d[2], d[3]) / 10.0
         if (f.id == 0x109) {
             val m = rideModes.ingest(f)

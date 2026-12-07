@@ -182,10 +182,13 @@ fun Confirm(title: String, message: String, confirm: String, destructive: Boolea
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Bar(title: String, onBack: (() -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
+fun Bar(title: String, onBack: (() -> Unit)? = null, leading: (@Composable () -> Unit)? = null, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
         title = { Text(title, fontWeight = FontWeight.SemiBold) },
-        navigationIcon = { if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+        navigationIcon = {
+            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            else leading?.invoke()
+        },
         actions = actions,
     )
 }

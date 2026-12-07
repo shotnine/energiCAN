@@ -51,6 +51,7 @@ struct SettingsView: View {
     @AppStorage("ride.tiltPage") private var tiltPage = true
     @AppStorage("ride.tilt3D") private var tilt3D = true
     @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
+    @AppStorage("ride.rpmCorner") private var rpmCorner = "off"
     @AppStorage("ride.drawWarm") private var drawWarm = true
     @AppStorage("range.conservative") private var conservative = false
     @AppStorage("range.basis") private var rangeBasis = "recent"
@@ -76,12 +77,25 @@ struct SettingsView: View {
     @AppStorage("liveActivity.energy") private var liveEnergy = true
     @AppStorage("screen.keepOn") private var keepOn = "always"
     @AppStorage("autoChargeView") private var autoChargeView = true
+    @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
+    @AppStorage("dash.compactHeader") private var compactHeader = false
+    @AppStorage("dash.autoHideHeader") private var autoHideHeader = false
+    @AppStorage("dash.autoHideSeconds") private var autoHideSeconds = 5.0
     @AppStorage("ride.showSpeedSource") private var showSpeedSource = true
     @AppStorage("idle.enabled") private var idleEnabled = false
     @AppStorage("idle.minutes") private var idleMinutes = 5.0
     @AppStorage("idle.countdown") private var idleCountdown = 15.0
     @AppStorage("idle.standOnly") private var idleStandOnly = true
     @EnvironmentObject var batteryAlerts: BatteryAlertStore
+
+    @ViewBuilder
+    private var cornerOptions: some View {
+        Text("Off").tag("off")
+        Text("Top left").tag("topLeading")
+        Text("Top right").tag("topTrailing")
+        Text("Bottom left").tag("bottomLeading")
+        Text("Bottom right").tag("bottomTrailing")
+    }
 
     private func speedLabel(_ kmh: Double) -> String {
         useMiles ? String(format: "%.0f mph", kmh / 1.609344) : String(format: "%.0f km/h", kmh)
@@ -90,6 +104,52 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                let shown = AppTab.shown(tabsShown)
+                let tucked = AppTab.optional.filter { !shown.contains($0) && $0 != .charge }
+                if !tucked.isEmpty {
+                    Section {
+                        ForEach(tucked) { tab in
+                            NavigationLink {
+                                switch tab {
+                                case .sniffer: SnifferView(embedded: true)
+                                case .rides: RideView(embedded: true)
+                                default: DiagnosticsView(embedded: true)
+                                }
+                            } label: {
+                                Label(tab.title, systemImage: tab.icon)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    ForEach(AppTab.optional) { tab in
+                        Toggle(isOn: Binding(
+                            get: { shown.contains(tab) },
+                            set: { on in
+                                var list = AppTab.optional.filter { shown.contains($0) }
+                                if on { list.append(tab) } else { list.removeAll { $0 == tab } }
+                                tabsShown = AppTab.optional.filter { list.contains($0) }.map(\.rawValue).joined(separator: ",")
+                            }
+                        )) {
+                            Label(tab.title, systemImage: tab.icon)
+                        }
+                    }
+                } header: {
+                    Text("Tab bar")
+                } footer: {
+                    Text("Dash and Settings are always in the tab bar. Screens you turn off here are listed at the top of Settings. With Charge off, the Dash tab switches between Ride and Charge.")
+                }
+                Section {
+                    Toggle("One-row header", isOn: $compactHeader)
+                    Toggle("Hide header when live", isOn: $autoHideHeader)
+                    if autoHideHeader {
+                        Stepper("After \(Int(autoHideSeconds)) s", value: $autoHideSeconds, in: 2...30, step: 1)
+                    }
+                } header: {
+                    Text("Dash header")
+                } footer: {
+                    Text("One-row header puts Ride/Charge and the live or demo button on one line. Hide header tucks those controls away a few seconds after you go live or start a demo, so more of the dash fits; tap the arrow at the top left to bring them back.")
+                }
                 Section {
                     Toggle("Go live automatically", isOn: $autoGoLive)
                     Toggle("Charge view when plugged in", isOn: $autoChargeView)
@@ -101,7 +161,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("Go live starts the live dashboard as soon as the dongle connects. Charge view switches the Dash tab to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone locking while the app is open.")
+                    Text("Go live starts the live dashboard as soon as the dongle connects. Charge view switches to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone locking while the app is open.")
                 }
                 Section("Units") {
                     Picker("Distance and speed", selection: $useMiles) {
@@ -137,13 +197,8 @@ struct SettingsView: View {
                         ForEach(AppModel.speedSources, id: \.id) { Text($0.name).tag($0.id) }
                     }
                     Toggle("Show speed source under speed", isOn: $showSpeedSource)
-                    Picker("Throttle % on speed", selection: $throttleCorner) {
-                        Text("Off").tag("off")
-                        Text("Top left").tag("topLeading")
-                        Text("Top right").tag("topTrailing")
-                        Text("Bottom left").tag("bottomLeading")
-                        Text("Bottom right").tag("bottomTrailing")
-                    }
+                    Picker("Throttle % on speed", selection: $throttleCorner) { cornerOptions }
+                    Picker("Motor rpm on speed", selection: $rpmCorner) { cornerOptions }
                     Toggle("Disc lock reminder", isOn: $lockReminder)
                     Toggle("Kickstand warning", isOn: $showStand)
                     Toggle("Go indicator", isOn: $showGo)

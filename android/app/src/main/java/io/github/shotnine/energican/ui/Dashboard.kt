@@ -136,30 +136,60 @@ import kotlin.math.abs
 private enum class DashMode { RIDE, CHARGE }
 
 @Composable
-fun DashboardScreen(model: AppModel, nav: Nav) {
+fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
     when (nav.top) {
         "allSignals" -> { AllSignalsScreen(model) { nav.pop() }; return }
         "planner" -> { ChargePlannerScreen(model) { nav.pop() }; return }
     }
-    var mode by rememberSaveable { mutableStateOf(DashMode.RIDE) }
-    var userPicked by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf(DashMode.RIDE) }
+    val mode = when (fixedCharge) { null -> picked; true -> DashMode.CHARGE; false -> DashMode.RIDE }
     var error by remember { mutableStateOf<String?>(null) }
     val session = model.charging.state.session
     val autoCharge by Prefs.bool("autoChargeView", true)
+    val compact by Prefs.bool("dash.compactHeader", false)
+    val autoHide by Prefs.bool("dash.autoHideHeader", false)
+    val hideSeconds by Prefs.double("dash.autoHideSeconds", 5.0)
+    var hidden by remember { mutableStateOf(false) }
+    var reveals by remember { mutableIntStateOf(0) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val active = model.demo != null || model.dashboardStreaming
     LaunchedEffect(session) {
         // Follow the bike: plugged in → Charge, unplugged → Ride. A new plug-in overrides a manual pick.
-        if (autoCharge) { userPicked = false; mode = if (session.charging) DashMode.CHARGE else DashMode.RIDE }
+        if (autoCharge && fixedCharge == null) picked = if (session.charging) DashMode.CHARGE else DashMode.RIDE
+    }
+    LaunchedEffect(autoHide, active, reveals, menuOpen) {
+        // Tuck the controls away a few seconds after going live or starting a demo (not while a menu is open).
+        if (!autoHide || !active) { hidden = false; return@LaunchedEffect }
+        if (menuOpen) return@LaunchedEffect
+        delay((hideSeconds.coerceAtLeast(2.0) * 1000).toLong())
+        hidden = true
     }
     Column(Modifier.fillMaxSize()) {
-        Bar(if (mode == DashMode.RIDE) "Ride" else "Charge") { ConnectionButton(model) }
+        Bar(if (mode == DashMode.RIDE) "Ride" else "Charge", leading = if (hidden) {
+            { IconButton({ hidden = false; reveals++ }) { Icon(Icons.Default.ExpandMore, "Show the top controls") } }
+        } else null) { ConnectionButton(model) }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (model.signals.signals.isEmpty()) {
                 EmptyMapCard(model)
             } else {
-                Segmented(listOf(DashMode.RIDE to "Ride", DashMode.CHARGE to "Charge"), mode) { mode = it; userPicked = true }
-                StreamControl(model) { error = it }
+                androidx.compose.animation.AnimatedVisibility(!hidden) {
+                    val picker: @Composable (Modifier) -> Unit = { m ->
+                        Box(m) { Segmented(listOf(DashMode.RIDE to "Ride", DashMode.CHARGE to "Charge"), picked) { picked = it; reveals++ } }
+                    }
+                    if (compact) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (fixedCharge == null) picker(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                            CompactStreamControl(model, { menuOpen = it }) { error = it }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                            if (fixedCharge == null) picker(Modifier.fillMaxWidth())
+                            StreamControl(model) { error = it }
+                        }
+                    }
+                }
                 val bus = model.demoBus
-                if (mode == DashMode.RIDE && model.demo == DemoBus.Scenario.RIDING && bus != null) DemoRiderControls(bus)
+                if (mode == DashMode.RIDE && model.demo == DemoBus.Scenario.RIDING && bus != null) DemoRiderControls(bus, showHint = !hidden)
                 if (mode == DashMode.RIDE) RideDash(model) else ChargeDash(model, nav)
                 OutlinedButton({ nav.push("allSignals") }, Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.GridView, null); Spacer(Modifier.width(8.dp)); Text("All signals")
@@ -170,10 +200,43 @@ fun DashboardScreen(model: AppModel, nav: Nav) {
     }
 }
 
+/** The live or demo control alone, for the one-row header. */
+@Composable
+private fun CompactStreamControl(model: AppModel, onMenu: (Boolean) -> Unit, onError: (String?) -> Unit) {
+    val scope = model.scope
+    var menu by remember { mutableStateOf(false) }
+    LaunchedEffect(menu) { onMenu(menu) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onMenu(false) } }
+    val demo = model.demo
+    when {
+        demo != null -> Box {
+            TextButton({ menu = true }) { Text("▶ Demo · ${demo.label}", color = Palette.yellow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+            DropdownMenu(menu, { menu = false }) {
+                DemoBus.Scenario.entries.forEach { sc ->
+                    DropdownMenuItem(text = { Text(sc.label) }, enabled = sc != demo, onClick = { menu = false; scope.launch { model.startDemo(sc) } })
+                }
+                DropdownMenuItem(text = { Text("End demo", color = Palette.hot) }, onClick = { menu = false; model.stopDemo() })
+            }
+        }
+        model.dashboardStreaming -> Row(verticalAlignment = Alignment.CenterVertically) {
+            LiveIndicator(model)
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton({ scope.launch { model.stopStreaming() } }) { Text("Stop") }
+        }
+        model.transport.isReady -> Button({
+            scope.launch { try { model.startDashboardStream(); onError(null) } catch (e: Exception) { onError(e.message) } }
+        }, enabled = model.elm.mode != Elm327.Mode.BUSY) { Text("Go live") }
+        else -> Box {
+            OutlinedButton({ menu = true }) { Text("Demo") }
+            DemoMenu(model, menu) { menu = false }
+        }
+    }
+}
+
 /** The demo's virtual throttle, brake and hazards. Signals are tapped beside the speed,
  *  and the bike is leaned by dragging it on the tilt page. */
 @Composable
-private fun DemoRiderControls(bus: DemoBus) {
+private fun DemoRiderControls(bus: DemoBus, showHint: Boolean = true) {
     Column(Modifier.fillMaxWidth().background(Palette.yellow.copy(alpha = 0.06f), RoundedCornerShape(14.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Segmented(listOf(false to "Scripted ride", true to "Throttle"), bus.manual) { bus.manual = it }
@@ -211,7 +274,7 @@ private fun DemoRiderControls(bus: DemoBus) {
                 hazards()
             }
         }
-        Footnote("Tap beside the speed to signal. Drag the bike on the tilt page to lean it.")
+        if (showHint) Footnote("Tap beside the speed to signal. Drag the bike on the tilt page to lean it.")
     }
 }
 
@@ -601,6 +664,7 @@ private fun SpeedBlock(model: AppModel) {
     var useMiles by Prefs.bool("useMiles", false)
     val lockReminder by Prefs.bool("ride.lockReminder", false)
     val throttleCorner by Prefs.string("ride.throttleCorner", "topTrailing")
+    val rpmCorner by Prefs.string("ride.rpmCorner", "off")
     val showBlinkers by Prefs.bool("ride.showBlinkers", true)
     val blinkEdge by Prefs.bool("blinker.edge", false)
     val showSource by Prefs.bool("ride.showSpeedSource", true)
@@ -635,19 +699,28 @@ private fun SpeedBlock(model: AppModel) {
                 Readout(kmh?.let { f0(if (useMiles) it / 1.609344 else it) } ?: "–", if (useMiles) "mph" else "km/h", 150.sp,
                     modifier = Modifier.fillMaxWidth())
                 if (showBlinkers) BlinkerArrows(model, Modifier.matchParentSize())
-                if (throttleCorner != "off") {
-                    val align = when (throttleCorner) {
-                        "topLeading" -> Alignment.TopStart; "bottomLeading" -> Alignment.BottomStart
-                        "bottomTrailing" -> Alignment.BottomEnd; else -> Alignment.TopEnd
-                    }
-                    Column(Modifier.align(align).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(model.throttlePct?.let { "${f0(it)}%" } ?: "–", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("throttle", color = Palette.dim, fontSize = 11.sp)
+                for ((corner, align) in listOf("topLeading" to Alignment.TopStart, "topTrailing" to Alignment.TopEnd,
+                        "bottomLeading" to Alignment.BottomStart, "bottomTrailing" to Alignment.BottomEnd)) {
+                    val throttle = throttleCorner == corner; val rpm = rpmCorner == corner
+                    if (!throttle && !rpm) continue
+                    Column(Modifier.align(align).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalAlignment = if (corner.endsWith("Leading")) Alignment.Start else Alignment.End) {
+                        if (throttle) CornerReadout(model.throttlePct?.let { "${f0(it)}%" } ?: "–", "throttle")
+                        if (rpm) CornerReadout(model.motorRpm?.let { f0(it) } ?: "–", "rpm")
                     }
                 }
             }
             if (showSource) Footnote(AppModel.speedSources.firstOrNull { it.first == source }?.second?.lowercase() ?: "")
         }
+    }
+}
+
+/** A small value in a corner of the speed readout, such as throttle % or rpm. */
+@Composable
+private fun CornerReadout(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Palette.dim, fontSize = 11.sp)
     }
 }
 

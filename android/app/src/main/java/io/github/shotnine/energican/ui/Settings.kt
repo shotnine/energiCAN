@@ -1,5 +1,8 @@
 package io.github.shotnine.energican.ui
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -52,6 +55,16 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
         "signals" -> { SignalsList(model, nav); return }
         "logs" -> { LogsScreen(model) { nav.pop() }; return }
         "notice" -> { Column { Bar("Safety notice", { nav.pop() }); RiskNotice() }; return }
+        "screen:sniffer", "screen:rides", "screen:diagnostics" -> {
+            val sub = remember(nav.top) { Nav() }
+            androidx.activity.compose.BackHandler(enabled = sub.stack.isNotEmpty()) { sub.pop() }
+            when (nav.top) {
+                "screen:sniffer" -> SnifferScreen(model, sub) { nav.pop() }
+                "screen:rides" -> RidesScreen(model, sub, activity) { nav.pop() }
+                else -> DiagnosticsScreen(model, sub) { nav.pop() }
+            }
+            return
+        }
         else -> if (nav.top?.startsWith("edit:") == true) {
             val id = nav.top!!.removePrefix("edit:")
             SignalEditor(model, model.signals.signals.firstOrNull { it.id == id } ?: SignalDef()) { nav.pop() }
@@ -77,6 +90,12 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     var tiltPage by Prefs.bool("ride.tiltPage", true)
     var tilt3D by Prefs.bool("ride.tilt3D", true)
     var throttleCorner by Prefs.string("ride.throttleCorner", "topTrailing")
+    var rpmCorner by Prefs.string("ride.rpmCorner", "off")
+    var rpmMenu by remember { mutableStateOf(false) }
+    var tabsShown by Prefs.string("tabs.shown", AppTab.DEFAULT_SHOWN)
+    var compactHeader by Prefs.bool("dash.compactHeader", false)
+    var autoHideHeader by Prefs.bool("dash.autoHideHeader", false)
+    var autoHideSeconds by Prefs.double("dash.autoHideSeconds", 5.0)
     var drawWarm by Prefs.bool("ride.drawWarm", true)
     var conservative by Prefs.bool("range.conservative", false)
     var basis by Prefs.string("range.basis", "recent")
@@ -125,7 +144,31 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     Column(Modifier.fillMaxSize()) {
         Bar("Settings")
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-            Group("Connection", "Go live starts the live dashboard as soon as the dongle connects. Charge view switches the Dash tab to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone sleeping while the app is open.") {
+            val shown = AppTab.shown(tabsShown)
+            val tucked = AppTab.optional.filter { it !in shown && it != AppTab.CHARGE }
+            if (tucked.isNotEmpty()) Group {
+                tucked.forEach { t ->
+                    Row(Modifier.fillMaxWidth().clickable { nav.push("screen:${t.key}") }.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(t.icon, null, tint = Palette.drive)
+                        Spacer(Modifier.width(14.dp))
+                        Text(t.title, Modifier.weight(1f))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Palette.dim)
+                    }
+                }
+            }
+            Group("Tab bar", "Dash and Settings are always in the tab bar. Screens you turn off here are listed at the top of Settings. With Charge off, the Dash tab switches between Ride and Charge.") {
+                AppTab.optional.forEach { t ->
+                    SwitchRow(t.title, t in shown) { on -> tabsShown = AppTab.store(if (on) shown + t else shown - t) }
+                }
+            }
+            Group("Dash header", "One-row header puts Ride/Charge and the live or demo button on one line. Hide header tucks those controls away a few seconds after you go live or start a demo, so more of the dash fits; tap the arrow at the top left to bring them back.") {
+                SwitchRow("One-row header", compactHeader) { compactHeader = it }
+                SwitchRow("Hide header when live", autoHideHeader) { autoHideHeader = it }
+                if (autoHideHeader) StepperRow("After", "${autoHideSeconds.toInt()} s",
+                    { autoHideSeconds = maxOf(2.0, autoHideSeconds - 1) }, { autoHideSeconds = minOf(30.0, autoHideSeconds + 1) })
+            }
+            Group("Connection", "Go live starts the live dashboard as soon as the dongle connects. Charge view switches to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone sleeping while the app is open.") {
                 SwitchRow("Go live automatically", autoGoLive) { autoGoLive = it }
                 SwitchRow("Charge view when plugged in", autoChargeView) { autoChargeView = it }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -174,6 +217,12 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                     ValueRow("Throttle % on speed", corners.first { it.first == throttleCorner }.second) { cornerMenu = true }
                     DropdownMenu(cornerMenu, { cornerMenu = false }) {
                         corners.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { throttleCorner = k; cornerMenu = false }) }
+                    }
+                }
+                Box {
+                    ValueRow("Motor rpm on speed", corners.first { it.first == rpmCorner }.second) { rpmMenu = true }
+                    DropdownMenu(rpmMenu, { rpmMenu = false }) {
+                        corners.forEach { (k, l) -> DropdownMenuItem(text = { Text(l) }, onClick = { rpmCorner = k; rpmMenu = false }) }
                     }
                 }
                 SwitchRow("Disc lock reminder", lockReminder) { lockReminder = it }

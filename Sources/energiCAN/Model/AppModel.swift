@@ -105,6 +105,11 @@ final class AppModel: ObservableObject {
         if f.id == 0x109, f.data.count >= 2 {
             throttlePct = Double(UInt16(f.data[0]) | UInt16(f.data[1]) << 8) / 10
         }
+        if f.id == 0x104, f.data.count >= 8 {
+            // Bits 47-61: motor rpm / 4.
+            let v = UInt32(f.data[5]) | UInt32(f.data[6]) << 8 | UInt32(f.data[7]) << 16
+            motorRpm = Double((v >> 7) & 0x7FFF) * 4
+        }
         if f.id == 0x02C, f.data.count >= 4 {
             torqueNm = Double(Int16(bitPattern: UInt16(f.data[2]) | UInt16(f.data[3]) << 8)) / 10
         }
@@ -155,6 +160,8 @@ final class AppModel: ObservableObject {
     private(set) var pitchDeg: Double?
     /// Throttle position (0x109) and delivered motor torque (0x02C).
     private(set) var throttlePct: Double?
+    /// Motor speed from 0x104.
+    private(set) var motorRpm: Double?
     private(set) var torqueNm: Double?
 
     /// The app's own trip counters, saved between launches.

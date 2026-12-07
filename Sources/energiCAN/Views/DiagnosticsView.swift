@@ -1,12 +1,14 @@
 import SwiftUI
 
 struct DiagnosticsView: View {
+    /// Pushed from Settings rather than shown as its own tab.
+    var embedded = false
     @EnvironmentObject var transport: BLETransport
     @EnvironmentObject var elm: ELM327
     @EnvironmentObject var diag: Diagnostics
 
     var body: some View {
-        NavigationStack {
+        NavRoot(embedded: embedded) {
             List {
                 Section {
                     Button {

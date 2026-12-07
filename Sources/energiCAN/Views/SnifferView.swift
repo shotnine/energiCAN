@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct SnifferView: View {
+    /// Pushed from Settings rather than shown as its own tab.
+    var embedded = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var transport: BLETransport
     @EnvironmentObject var elm: ELM327
@@ -10,7 +12,7 @@ struct SnifferView: View {
     @State private var showFilter = false
 
     var body: some View {
-        NavigationStack {
+        NavRoot(embedded: embedded) {
             List {
                 Section {
                     controls

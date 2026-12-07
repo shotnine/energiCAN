@@ -36,14 +36,14 @@ private fun hms(sec: Double): String {
 }
 
 @Composable
-fun RidesScreen(model: AppModel, nav: Nav, activity: MainActivity) {
+fun RidesScreen(model: AppModel, nav: Nav, activity: MainActivity, onBack: (() -> Unit)? = null) {
     val rides = model.rides
     val useMiles by Prefs.bool("useMiles", false)
     nav.top?.let { top ->
         rides.history.firstOrNull { it.id == top }?.let { RideDetail(it, useMiles, { nav.pop() }) { rides.delete(it); nav.pop() }; return }
     }
     Column(Modifier.fillMaxSize()) {
-        Bar("Rides") { ConnectionButton(model) }
+        Bar("Rides", onBack) { ConnectionButton(model) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Group(footer = "Distance and speed come from GPS. Energy and battery use need power (or voltage and current) and charge level mapped as signals, with the dashboard live. Keep the app open on your phone mount.") {
                 val ride = rides.active

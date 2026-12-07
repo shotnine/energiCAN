@@ -1,13 +1,15 @@
 import SwiftUI
 
 struct RideView: View {
+    /// Pushed from Settings rather than shown as its own tab.
+    var embedded = false
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var rides: RideTracker
     @EnvironmentObject var signals: SignalStore
     @AppStorage("useMiles") private var useMiles = false
 
     var body: some View {
-        NavigationStack {
+        NavRoot(embedded: embedded) {
             List {
                 Section {
                     if let ride = rides.active {

@@ -49,13 +49,13 @@ import io.github.shotnine.energican.model.AppModel
 import kotlinx.coroutines.launch
 
 @Composable
-fun DiagnosticsScreen(model: AppModel, nav: Nav) {
+fun DiagnosticsScreen(model: AppModel, nav: Nav, onBack: (() -> Unit)? = null) {
     if (nav.top == "terminal") { TerminalScreen(model) { nav.pop() }; return }
     val diag = model.diagnostics
     val ready = model.transport.isReady
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-        Bar("Diagnostics") { ConnectionButton(model) }
+        Bar("Diagnostics", onBack) { ConnectionButton(model) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Group("Dongle check", "Checks the firmware version, CAN extended addressing (ATCEA) support, and whether the dongle keeps up with 0x200 traffic. Turn the ignition on first.") {
                 ActionRow("Test dongle", enabled = ready && !diag.running) { scope.launch { diag.runDongleCheck() } }

@@ -21,7 +21,7 @@ ELM327-compatible adapter) and works fully offline.
 **Ride screen** (swipe left for more pages; every page and indicator can be turned off)
 - Large speed, with power (kW, regen in green) and live consumption side by side
 - Ride mode and regen level, read live from the bike, and **switchable from the app** (opt-in)
-- Throttle % in a corner of your choice; turn signal and hazard arrows with a "signal still on?" nudge
+- Throttle % and motor rpm in corners of your choice; turn signal and hazard arrows with a "signal still on?" nudge
 - GO / kickstand down / reverse / creep-forward indicators, each showing how fresh the reading is
 - Optional disc-lock reminder at every key-on
 - Range: the bike's estimate, or a conservative estimate based on your speed and recent riding
@@ -36,6 +36,8 @@ ELM327-compatible adapter) and works fully offline.
 - **Charge planner:** "100 % in 12 hours" with an optional balancing hour; works out the current and the timeline
 
 **Also**
+- Charge gets its own tab; choose which screens sit in the tab bar and which move into Settings (the Sniffer lives there by default)
+- Optional one-row dash header, and a header that tucks itself away a few seconds after going live
 - Sniffer with filters, byte-change highlighting, CSV recording and a signal editor
 - Signal map import/export (`signals.json`) with a starter map for Energica
 - Bike clock sync, ride history, read-only fault codes, AT terminal
@@ -66,7 +68,7 @@ when the app asks (on Android 10–11 this is the location permission; the app d
 
 1. Plug the dongle into the bike's OBD port and turn the key on.
 2. Open energiCAN and tap **Connect** (don't pair the dongle in the phone's Bluetooth settings).
-3. The dashboard goes live automatically. No dongle yet? Try **Settings → Demo mode**.
+3. The dashboard goes live automatically. No dongle yet? Tap **Connect** and pick a demo.
 
 ## Commands the app can send
 
@@ -91,6 +93,7 @@ Mode changes are verified against the bike's own broadcast (`0x109`) afterwards.
 |---|---|
 | Ride mode / regen | `0x109` b6 / b7, bits 1–5 |
 | Throttle % | `0x109` b0–1, LE, ×0.1 |
+| Motor rpm | `0x104` bits 47–61, ×4 |
 | Torque (delivered) | `0x02C` b2–3, LE signed, ×0.1 Nm |
 | VCU substate (reverse `0x34`, creep `0x35`, riding `0x2B`, parked `0x3E`) | `0x101` b0 |
 | Key on / Go / kickstand | `0x102` b1 bits 4 / 3 / 5 (1 = stand up) |
@@ -111,7 +114,7 @@ filter groups and revisits the important ones every second.
 
 ### Mapping more signals
 
-1. Sniffer → set a filter (e.g. `200` mask `700`) → Monitor.
+1. Settings → Sniffer (or add it to the tab bar) → set a filter (e.g. `200` mask `700`) → Monitor.
 2. Change one thing on the bike and watch which bytes light up.
 3. Tap the ID → `+` next to the byte(s) → set length, endianness, scale, role.
 4. Compare with the dash and mark it **Verified**. Export `signals.json` to share.
