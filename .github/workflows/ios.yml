@@ -29,10 +29,14 @@ jobs:
       - name: Build (unsigned compile check)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.upload) }}
         run: |
+          status=0
           xcodebuild build -project AppStore/energiCAN.xcodeproj -scheme energiCAN \
             -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
-            MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" | tail -40
-          exit ${PIPESTATUS[0]}
+            MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" > build.log 2>&1 || status=$?
+          tail -40 build.log
+          echo "---- errors ----"
+          grep -E ": (error|fatal error):" build.log | sort -u | head -50 || true
+          exit $status
 
       - name: Archive and upload to App Store Connect
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload }}
