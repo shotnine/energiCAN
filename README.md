@@ -162,6 +162,15 @@ android/app/src/main/java/io/github/shotnine/energican/
   ui/               Compose screens
 ```
 
+## energiCAN Tracker (experimental hardware)
+
+[`device/`](device/) holds the firmware for a battery-powered box that lives under the tank cover on the OBD port. It's built on a LilyGO T-SIM7080G-S3 (ESP32-S3 + LTE-M + GNSS) with a CAN transceiver.
+- **Reports:** charging and location over mobile data to Traccar, with push notifications through ntfy.
+- **Remote charging control:** current, balance assist, balance goal, the charge planner, charge limit and stop, all using the app's own command frames. The logic runs on the device, so it keeps working without signal.
+- **Power:** it runs from its own 18650 cell, which charges only while the bike is on or charging.
+
+See [device/README.md](device/README.md) for parts, wiring and setup. It hasn't been tested on a bike yet.
+
 ## Credits
 
 - CAN layouts and command frames come from the research published by

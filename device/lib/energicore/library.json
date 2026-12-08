@@ -1,0 +1,8 @@
+{
+  "name": "energicore",
+  "version": "1.0.0",
+  "description": "energiCAN Tracker core: Energica CAN decoding, charge control, planner. No hardware access.",
+  "license": "GPL-3.0-only",
+  "dependencies": { "bblanchon/ArduinoJson": "^7.2.0" },
+  "build": { "flags": "-std=gnu++17" }
+}
