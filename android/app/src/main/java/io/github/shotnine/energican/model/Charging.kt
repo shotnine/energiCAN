@@ -155,7 +155,55 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
         Notifier.alert(2001, "energiCAN charging", text)
     }
 
+    // ETA
+
+    /** Time to the charge target at the smoothed charge power; with balance assist on, the part
+     *  above its trigger % is timed at the slow current. Same rules as the iPhone app. */
+    data class ChargeEta(val minutes: Int, val targetPct: Int, val kW: Double) {
+        val finishMillis get() = System.currentTimeMillis() + minutes * 60_000L
+    }
+
+    var eta by mutableStateOf<ChargeEta?>(null); private set
+    private var etaKW: Double? = null
+    private var etaLast = 0.0
+
+    fun updateEta(soc: Double?, powerKW: Double?, packVolts: Double?, mainsVolts: Double?, capacityKWh: Double) {
+        val session = state.session
+        if (!session.charging) { if (eta != null) eta = null; etaKW = null; return }
+        val now = nowSec()
+        if (now - etaLast < 1) return
+        val dt = if (etaLast == 0.0) 0.0 else now - etaLast
+        etaLast = now
+        powerKW?.let { kotlin.math.abs(it) }?.takeIf { it.isFinite() }?.let { p ->
+            etaKW = etaKW?.let { it + (dt / (60 + dt)) * (p - it) } ?: p   // about a minute of smoothing
+        }
+        val target = state.socLimitPct?.takeIf { it >= 50 } ?: 100
+        val kw = etaKW
+        if (soc == null || kw == null || kw < 0.05) { if (eta != null) eta = null; return }
+        val hours = when {
+            soc >= target -> 0.0
+            plan.enabled && !assistDone && soc < plan.triggerPct && plan.triggerPct < target -> {
+                val dc = session == Session.DC
+                var slow = if (dc) plan.dcAmps else minOf(plan.acAmps, acCeiling)
+                if (dc) dcCeiling?.let { slow = minOf(slow, it) }
+                val input = ChargePlanner.Input(
+                    mode = if (dc) ChargePlanner.Mode.DC else ChargePlanner.Mode.AC, socPct = soc, capacityKWh = capacityKWh,
+                    mainsVolts = mainsVolts?.takeIf { it > 90 } ?: 230.0, packVolts = packVolts?.takeIf { it > 100 } ?: 330.0,
+                    slowAmps = slow, maxAmps = slow, availableHours = 0.0)
+                val slowKW = ChargePlanner.packKW(slow, input)
+                val fast = ChargePlanner.energyKWh(soc, plan.triggerPct.toDouble(), capacityKWh) / kw
+                val rest = ChargePlanner.energyKWh(plan.triggerPct.toDouble(), target.toDouble(), capacityKWh)
+                fast + if (slowKW > 0) rest / slowKW else Double.POSITIVE_INFINITY
+            }
+            else -> ChargePlanner.energyKWh(soc, target.toDouble(), capacityKWh) / kw
+        }
+        if (!hours.isFinite()) { if (eta != null) eta = null; return }
+        val next = ChargeEta((hours * 60).roundToInt(), target, (kw * 10).roundToInt() / 10.0)
+        if (next != eta) eta = next
+    }
+
     private fun resetAssistForNewSession() {
+        eta = null; etaKW = null; etaLast = 0.0
         goalDone = false; goalSince = null; goalStatus = null
         assistDone = false; assistAttempts = 0; assistLastAttempt = 0.0
         assistStatus = if (plan.enabled) "Waiting for ${plan.triggerPct} %." else null

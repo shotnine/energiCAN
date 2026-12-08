@@ -48,14 +48,24 @@ final class RideLiveActivity {
             case .off: nil
             }
         }() : nil
+        let chargingNow = session == .ac || session == .dc
+        let chargeView = chargingNow && (d.object(forKey: "liveActivity.charge") as? Bool ?? true)
+        let eta = chargeView ? model.charging.eta : nil
+        var chargeEnd = eta.map { Date(timeIntervalSince1970: (($0.finish.timeIntervalSince1970) / 60).rounded() * 60) }
+        // Keep the finish time steady unless it moves by 2 minutes or more; the widget's
+        // countdown runs by itself, so small drifts aren't worth an update.
+        if let old = lastState?.chargeEnd, let new = chargeEnd, abs(old.timeIntervalSince(new)) < 120 { chargeEnd = old }
         var state = RideActivityAttributes.ContentState(
             range: range.map { Int((miles ? $0 / 1.609344 : $0).rounded()) },
             miles: miles,
             rangeKind: d.bool(forKey: "range.conservative") ? "safe" : "bike",
             soc: soc.map { Int($0.rounded()) },
             kWh: showEnergy ? model.remainingKWh.map { ($0 * 10).rounded() / 10 } : nil,
-            charging: session == .ac || session == .dc,
+            charging: chargingNow,
             signal: signal,
+            chargeTarget: chargeView ? (eta?.targetPct ?? model.charging.state.socLimitPct.flatMap { $0 >= 50 ? $0 : nil } ?? 100) : nil,
+            chargeEnd: chargeEnd,
+            chargeKW: eta.map { ($0.kW * 2).rounded() / 2 },
             updated: Date())
 
         if activity == nil {

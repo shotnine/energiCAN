@@ -24,12 +24,15 @@ import io.github.shotnine.energican.ble.nowSec
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import android.text.format.DateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -40,6 +43,7 @@ object Notifier {
     const val ALERTS = "alerts"
     const val LIVE = "live"
     private lateinit var app: Context
+    val appContext: Context get() = app
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -77,11 +81,13 @@ object Notifier {
     }
 
     /** The ongoing "range" notification (Android's take on the iPhone Live Activity). */
-    fun live(text: String, sub: String) {
+    /** `progress` = (value, max) draws a bar under the text, for the charge view. */
+    fun live(text: String, sub: String, progress: Pair<Int, Int>? = null) {
         if (!allowed) return
         val n = NotificationCompat.Builder(app, LIVE)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(text).setContentText(sub)
+            .apply { progress?.let { (v, max) -> setProgress(max, v.coerceIn(0, max), false) } }
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(openApp()).build()
@@ -120,15 +126,32 @@ class LiveNotification {
             AppModel.Blinker.LEFT -> "◀ Left · "; AppModel.Blinker.RIGHT -> "Right ▶ · "
             AppModel.Blinker.HAZARD -> "⚠ Hazards · "; AppModel.Blinker.OFF -> ""
         }
-        val title = signal + (if (model.charging.state.session.charging) "⚡ " else "") + (if (safe) "Safe range $r" else "Range $r")
-        val sub = listOfNotNull(soc?.let { "%.0f %%".format(it) },
-            if (showEnergy) model.remainingKWh?.let { "%.1f kWh left".format(it) } else null).joinToString(" · ")
-        val key = "$title|$sub"
+        val chargingNow = model.charging.state.session.charging
+        val chargeView = chargingNow && Prefs.bool("liveActivity.charge", true).value
+        var progress: Pair<Int, Int>? = null
+        val title: String
+        val sub: String
+        if (chargeView) {
+            // Charging: battery % to the target, finish time, power.
+            val eta = model.charging.eta
+            val target = eta?.targetPct ?: model.charging.state.socLimitPct?.takeIf { it >= 50 } ?: 100
+            title = signal + "⚡ Charging " + (soc?.let { "%.0f %%".format(it) } ?: "–") + " → $target %"
+            sub = if (eta == null) "Calculating time to $target % · $r" else listOf(
+                "Done " + DateFormat.getTimeFormat(Notifier.appContext).format(Date(eta.finishMillis)),
+                if (eta.minutes >= 60) "%d h %02d min".format(eta.minutes / 60, eta.minutes % 60) else "${eta.minutes} min",
+                "%.1f kW".format(eta.kW)).joinToString(" · ")
+            progress = soc?.let { it.roundToInt() to target }
+        } else {
+            title = signal + (if (chargingNow) "⚡ " else "") + (if (safe) "Safe range $r" else "Range $r")
+            sub = listOfNotNull(soc?.let { "%.0f %%".format(it) },
+                if (showEnergy) model.remainingKWh?.let { "%.1f kWh left".format(it) } else null).joinToString(" · ")
+        }
+        val key = "$title|$sub|$progress"
         // A turn signal going on or off goes out at once (at most once a second); other changes wait 5 s.
         val signalChanged = signal != lastSignal
         if ((signalChanged && now - lastSent >= 1) || (key != last && now - lastSent >= 5) || now - lastSent >= 60) {
             last = key; lastSignal = signal; lastSent = now; shown = true
-            Notifier.live(title, sub)
+            Notifier.live(title, sub, progress)
         }
     }
 

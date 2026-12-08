@@ -76,6 +76,7 @@ struct SettingsView: View {
     @AppStorage("liveActivity.enabled") private var liveActivity = false
     @AppStorage("liveActivity.energy") private var liveEnergy = true
     @AppStorage("liveActivity.signals") private var liveSignals = true
+    @AppStorage("liveActivity.charge") private var liveCharge = true
     @AppStorage("screen.keepOn") private var keepOn = "always"
     @AppStorage("autoChargeView") private var autoChargeView = true
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
@@ -316,11 +317,12 @@ struct SettingsView: View {
                         if liveActivity {
                             Toggle("Show energy left (kWh)", isOn: $liveEnergy)
                             Toggle("Turn signals in Live Activity", isOn: $liveSignals)
+                            Toggle("Charge progress while charging", isOn: $liveCharge)
                         }
                     } header: {
                         Text("Live Activity")
                     } footer: {
-                        Text("Shows range and charge on the Lock Screen and in the Dynamic Island while the app is connected. It updates when a number changes, at most every 5 seconds, and goes away 3 minutes after the bike stops reporting. Turn signals show as a glowing arrow (or the hazard triangle) within a second or two; iOS doesn't let Live Activities blink.")
+                        Text("Shows range and charge on the Lock Screen and in the Dynamic Island while the app is connected. It updates when a number changes, at most every 5 seconds, and goes away 3 minutes after the bike stops reporting. Turn signals show as a glowing arrow (or the hazard triangle) within a second or two; iOS doesn't let Live Activities blink. While charging, Charge progress swaps in the battery %, a bar to the charge limit, the charge power and when it should finish (allowing for Balance assist's slower stage).")
                     }
                     .onChange(of: liveActivity) { _, on in if !on { model.liveActivity.end() } }
                 }

@@ -239,6 +239,8 @@ class AppModel(context: Context) {
                 scope.launch { charging.evaluateGoal(soc, spread) }
             }
         }
+        charging.updateEta(signals.value(SignalRole.SOC), currentPowerKW, signals.value(SignalRole.PACK_VOLTAGE),
+            signals.value(SignalRole.MAINS_VOLTAGE), Prefs.double("planner.capacity", 21.5).value)
         liveNote.update(this)
         trip.tick(signals.value(SignalRole.ODOMETER), currentPowerKW, currentSpeedKmh, signals.value(SignalRole.SOC), charging.state.session.charging, 0.2)
         if (demo == null && nowSec() - lastTripSave > 15) saveTrip()

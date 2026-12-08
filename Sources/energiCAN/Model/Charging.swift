@@ -225,7 +225,66 @@ final class ChargeController: ObservableObject {
             UNNotificationRequest(identifier: "balance-goal", content: content, trigger: nil))
     }
 
+    // MARK: - ETA
+
+    /// Time to the charge target at the current (smoothed) charge power. When balance assist
+    /// will drop the current at its trigger %, the part above it is timed at the slow current.
+    struct ChargeETA: Equatable {
+        var minutes: Int
+        var targetPct: Int
+        var kW: Double
+        var finish: Date { Date().addingTimeInterval(Double(minutes) * 60) }
+    }
+
+    @Published private(set) var eta: ChargeETA?
+    private var etaKW: Double?
+    private var etaLast: TimeInterval = 0
+
+    /// Called from the refresh loop. Recomputes about once a second.
+    func updateEta(soc: Double?, powerKW: Double?, packVolts: Double?, mainsVolts: Double?, capacityKWh: Double) {
+        let session = state.session
+        guard session == .ac || session == .dc else {
+            if eta != nil { eta = nil }
+            etaKW = nil
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        guard now - etaLast >= 1 else { return }
+        let dt = etaLast == 0 ? 0 : now - etaLast
+        etaLast = now
+        if let p = powerKW.map(abs), p.isFinite {
+            // About a minute of smoothing, so one noisy sample doesn't move the finish time.
+            etaKW = etaKW.map { $0 + (dt / (60 + dt)) * (p - $0) } ?? p
+        }
+        let target = (state.socLimitPct ?? 0) >= 50 ? state.socLimitPct! : 100
+        guard let soc, let kw = etaKW, kw >= 0.05 else { if eta != nil { eta = nil }; return }
+        var hours: Double
+        if soc >= Double(target) {
+            hours = 0
+        } else if plan.enabled, !assistDone, soc < Double(plan.triggerPct), plan.triggerPct < target {
+            let dc = session == .dc
+            var slow = dc ? plan.dcAmps : min(plan.acAmps, acCeiling)
+            if dc, let c = dcCeiling { slow = min(slow, c) }
+            let input = ChargePlanner.Input(mode: dc ? .dc : .ac, socPct: soc, capacityKWh: capacityKWh,
+                                            mainsVolts: (mainsVolts ?? 0) > 90 ? mainsVolts! : 230,
+                                            packVolts: (packVolts ?? 0) > 100 ? packVolts! : 330,
+                                            slowAmps: slow, maxAmps: slow, availableHours: 0)
+            let slowKW = ChargePlanner.packKW(slow, input)
+            let fast = ChargePlanner.energyKWh(from: soc, to: Double(plan.triggerPct), capacity: capacityKWh) / kw
+            let rest = ChargePlanner.energyKWh(from: Double(plan.triggerPct), to: Double(target), capacity: capacityKWh)
+            hours = fast + (slowKW > 0 ? rest / slowKW : .infinity)
+        } else {
+            hours = ChargePlanner.energyKWh(from: soc, to: Double(target), capacity: capacityKWh) / kw
+        }
+        guard hours.isFinite else { if eta != nil { eta = nil }; return }
+        let next = ChargeETA(minutes: Int((hours * 60).rounded()), targetPct: target, kW: (kw * 10).rounded() / 10)
+        if next != eta { eta = next }
+    }
+
     private func resetAssistForNewSession() {
+        eta = nil
+        etaKW = nil
+        etaLast = 0
         goalDone = false
         goalSince = nil
         goalStatus = nil

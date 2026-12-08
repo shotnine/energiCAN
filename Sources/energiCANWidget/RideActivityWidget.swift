@@ -28,16 +28,30 @@ struct RideActivityWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     HStack(spacing: 8) {
-                        VStack(alignment: .trailing, spacing: 0) {
-                            Text(rangeText(s)).font(.title3.weight(.bold).monospacedDigit())
-                            Text(s.rangeKind == "safe" ? "safe range" : "range").font(.caption2).foregroundStyle(.secondary)
+                        if s.chargeView {
+                            VStack(alignment: .trailing, spacing: 0) {
+                                if let end = s.chargeEnd {
+                                    Text(end, style: .time).font(.title3.weight(.bold).monospacedDigit())
+                                    Text("done").font(.caption2).foregroundStyle(.secondary)
+                                } else {
+                                    Text("–").font(.title3.weight(.bold))
+                                    Text("calculating").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        } else {
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text(rangeText(s)).font(.title3.weight(.bold).monospacedDigit())
+                                Text(s.rangeKind == "safe" ? "safe range" : "range").font(.caption2).foregroundStyle(.secondary)
+                            }
                         }
                         if s.signalsRight { SignalGlow(left: false, size: 22) }
                     }
                     .animation(.easeInOut(duration: 0.8), value: s.signal)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    if let k = s.kWh {
+                    if s.chargeView {
+                        ChargeProgress(state: s, compact: true)
+                    } else if let k = s.kWh {
                         Text(String(format: "%.1f kWh left", k)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                 }
@@ -57,7 +71,9 @@ struct RideActivityWidget: Widget {
                     if s.signalsRight {
                         SignalGlow(left: false, size: 14)
                     } else {
-                        Text(rangeText(s)).font(.caption.weight(.semibold).monospacedDigit())
+                        // While charging the battery % says more than the range.
+                        Text(s.chargeView ? socText(s) : rangeText(s)).font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(s.chargeView ? .green : .primary)
                             .transition(.opacity)
                     }
                 }
@@ -68,6 +84,10 @@ struct RideActivityWidget: Widget {
                         SignalGlow(hazard: true, size: 12)
                     } else if let sig = s.signal {
                         SignalGlow(left: sig == "left", size: 12)
+                    } else if s.chargeView {
+                        Text(s.soc.map(String.init) ?? "–").font(.caption2.weight(.bold).monospacedDigit())
+                            .foregroundStyle(.green)
+                            .transition(.opacity)
                     } else {
                         Text(s.range.map(String.init) ?? "–").font(.caption2.weight(.bold).monospacedDigit())
                             .transition(.opacity)
@@ -84,6 +104,43 @@ private struct LockScreenView: View {
     let stale: Bool
 
     var body: some View {
+        if state.chargeView { chargeBody } else { rideBody }
+    }
+
+    /// Charging: battery % and finish time up top, the bar to the target underneath.
+    private var chargeBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(.green)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(socText(state))
+                        .font(.system(size: 34, weight: .heavy, design: .rounded).monospacedDigit())
+                    Text("Charging · \(rangeText(state))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    if stale {
+                        Text("No data").font(.title3.weight(.bold)).foregroundStyle(.orange)
+                    } else if let end = state.chargeEnd {
+                        Text(end, style: .time).font(.title2.weight(.bold).monospacedDigit())
+                        Text(end, style: .relative).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    } else {
+                        Text("–").font(.title2.weight(.bold))
+                        Text("Calculating").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            ChargeProgress(state: state, compact: false)
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+    }
+
+    private var rideBody: some View {
         HStack(alignment: .center, spacing: 18) {
             if state.signalsLeft { SignalGlow(left: true, size: 30) }
             Image(systemName: state.charging ? "bolt.fill" : "bolt.circle.fill")
@@ -121,7 +178,38 @@ private func socText(_ s: RideActivityAttributes.ContentState) -> String {
     s.soc.map { "\($0)%" } ?? "–"
 }
 
+/// The bar from 0 to the charge target, with the charge power and target underneath.
+private struct ChargeProgress: View {
+    let state: RideActivityAttributes.ContentState
+    let compact: Bool
+
+    var body: some View {
+        let target = Double(state.chargeTarget ?? 100)
+        let soc = Double(state.soc ?? 0)
+        VStack(alignment: .leading, spacing: 4) {
+            ProgressView(value: min(soc, target), total: max(target, 1))
+                .tint(.green)
+            HStack {
+                if let kw = state.chargeKW {
+                    Text(String(format: "%.1f kW", kw))
+                }
+                Spacer()
+                if compact, let end = state.chargeEnd {
+                    Text("to \(Int(target))% · ") + Text(end, style: .relative)
+                } else {
+                    Text("to \(Int(target))%")
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
 private extension RideActivityAttributes.ContentState {
+    /// Charging, and the rider wants the charge view.
+    var chargeView: Bool { charging && chargeTarget != nil }
+
     /// Hazards light both sides.
     var signalsLeft: Bool { signal == "left" || signal == "hazard" }
     var signalsRight: Bool { signal == "right" || signal == "hazard" }

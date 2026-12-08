@@ -17,6 +17,11 @@ struct RideActivityAttributes: ActivityAttributes {
         var charging: Bool
         /// "left", "right" or "hazard" while a turn signal is on (nil when off or hidden).
         var signal: String? = nil
+        /// While charging (and the rider wants it): the % the charge stops at, when it's expected
+        /// to get there, and the charge power. chargeTarget set = show the charge view.
+        var chargeTarget: Int? = nil
+        var chargeEnd: Date? = nil
+        var chargeKW: Double? = nil
         var updated: Date
     }
 }

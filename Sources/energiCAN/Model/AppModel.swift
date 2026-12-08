@@ -280,6 +280,9 @@ final class AppModel: ObservableObject {
                 Task { await self.charging.evaluateGoal(soc: soc, spreadMv: spread) }
             }
         }
+        charging.updateEta(soc: signals.value(for: .soc), powerKW: currentPowerKW,
+                           packVolts: signals.value(for: .packVoltage), mainsVolts: signals.value(for: .mainsVoltage),
+                           capacityKWh: UserDefaults.standard.object(forKey: "planner.capacity") as? Double ?? 21.5)
         liveActivity.update(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc

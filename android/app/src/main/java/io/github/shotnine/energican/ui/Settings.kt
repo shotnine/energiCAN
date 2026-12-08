@@ -131,6 +131,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     var liveOn by Prefs.bool("liveActivity.enabled", false)
     var liveEnergy by Prefs.bool("liveActivity.energy", true)
     var liveSignals by Prefs.bool("liveActivity.signals", true)
+    var liveCharge by Prefs.bool("liveActivity.charge", true)
     var idleOn by Prefs.bool("idle.enabled", false)
     var idleMinutes by Prefs.double("idle.minutes", 5.0)
     var idleCountdown by Prefs.double("idle.countdown", 15.0)
@@ -311,13 +312,14 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                     StepperRow("Speed 3", speedLabel(atSpeed3), { atSpeed3 = maxOf(30.0, atSpeed3 - st) }, { atSpeed3 = minOf(200.0, atSpeed3 + st) })
                 }
             }
-            Group("Range notification", "An ongoing notification with range and charge while the app is connected, Android's version of the iPhone Live Activity. It updates when a number changes, at most every 5 seconds (turn signals within a second or two), and goes away 3 minutes after the bike stops reporting.") {
+            Group("Range notification", "An ongoing notification with range and charge while the app is connected, Android's version of the iPhone Live Activity. It updates when a number changes, at most every 5 seconds (turn signals within a second or two), and goes away 3 minutes after the bike stops reporting. While charging, Charge progress shows the battery % with a bar to the charge limit, when it should be done and the charge power.") {
                 SwitchRow("Range in notifications", liveOn) {
                     liveOn = it
                     if (it) io.github.shotnine.energican.model.Notifier.askPermission?.invoke()
                 }
                 if (liveOn) SwitchRow("Show energy left (kWh)", liveEnergy) { liveEnergy = it }
                 if (liveOn) SwitchRow("Turn signals in the notification", liveSignals) { liveSignals = it }
+                if (liveOn) SwitchRow("Charge progress while charging", liveCharge) { liveCharge = it }
             }
             Group("Data") {
                 ValueRow("Signal map", "${model.signals.signals.size}  ›") { nav.push("signals") }
