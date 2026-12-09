@@ -21,6 +21,7 @@ suspend fun AppModel.exportSnapshot(fullScan: Boolean): File? {
         val wasStreaming = dashboardStreaming
         snapshotFrames = HashMap()
         dashboardStreaming = false   // so the stream supervisor doesn't take the dongle back
+        charging.holdSession = true
         val slices = (0 until 32).map { CanFilter("%03X".format(it shl 6), "7C0") }
         val seen = HashSet<String>()
         try {
@@ -38,6 +39,7 @@ suspend fun AppModel.exportSnapshot(fullScan: Boolean): File? {
         }
         elm.stopMonitor()
         if (wasStreaming) runCatching { startDashboardStream() }
+        charging.holdSession = false
     }
     snapshotStatus = "Writing…"
     try {
@@ -85,6 +87,11 @@ private fun AppModel.snapshotText(scanNote: String): String {
         Triple("DC station (0x620)", s.dcStationA?.toString() ?: "", "A"),
         Triple("SOC limit (0x121)", s.socLimitPct?.toString() ?: "", "%"),
         Triple("Charge energy setting", f(ChargePlanner.chargeKWh, 1), "kWh"),
+        Triple("Mains current (0x305 b1)", f(s.mainsA, 1), "A"),
+        Triple("Wall power (mains V x A)", f(s.mainsA?.let { a -> signals.value(SignalRole.MAINS_VOLTAGE)?.let { it * a / 1000 } }), "kW"),
+        Triple("Bike's estimate (uncapped)", charging.bikeEta(signals)?.let { "${it.first} min to ${it.second} %" } ?: "", ""),
+        Triple("Bike estimate energy", f(charging.bikeEtaInputs(signals)?.whPerPct, 0), "Wh per %"),
+        Triple("Bike estimate power", f(charging.bikeEtaInputs(signals)?.powerKW), "kW"),
     )
     charging.eta?.let { e ->
         rows += Triple("ETA basis", if (e.usesAverage) "session average" else "current rate", "")

@@ -34,8 +34,8 @@ struct EnergiCANApp: App {
 struct RootView: View {
     @AppStorage("unitsChosen") private var unitsChosen = false
     @AppStorage("riskAccepted") private var riskAccepted = false
-    @AppStorage("riskNoticeEveryLaunch") private var everyLaunch = false
-    /// Shown once per app launch at most, and only every launch if the user asks for that.
+    @AppStorage("riskNoticeEveryLaunch") private var everyLaunch = true
+    /// Shown once per app launch, every launch until the user turns that off on the notice.
     @State private var noticeDoneThisLaunch = false
 
     private var needsNotice: Bool { !noticeDoneThisLaunch && (!riskAccepted || everyLaunch) }
@@ -54,10 +54,22 @@ struct RootView: View {
             }
     }
 
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var charging: ChargeController
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
     @AppStorage("autoChargeView") private var autoCharge = true
     @State private var selection = AppTab.dash
+    @State private var followPending = false
+
+    /// Follow the bike between the Dash and Charge tabs when Charge has its own tab, but not while
+    /// All signals is open: that waits until it's closed.
+    private func follow(_ s: ChargeController.Session) {
+        guard autoCharge, AppTab.shown(tabsShown).contains(.charge) else { return }
+        guard !model.detailOpen else { followPending = true; return }
+        let plugged = s == .ac || s == .dc
+        if plugged, selection == .dash { selection = .charge }
+        if !plugged, selection == .charge { selection = .dash }
+    }
 
     private var tabs: some View {
         let shown = AppTab.shown(tabsShown)
@@ -89,12 +101,9 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
-        .onChange(of: charging.state.session) { _, s in
-            // Follow the bike between the Dash and Charge tabs when Charge has its own tab.
-            guard autoCharge, AppTab.shown(tabsShown).contains(.charge) else { return }
-            let plugged = s == .ac || s == .dc
-            if plugged, selection == .dash { selection = .charge }
-            if !plugged, selection == .charge { selection = .dash }
+        .onChange(of: charging.state.session) { _, s in follow(s) }
+        .onChange(of: model.detailOpen) { _, open in
+            if !open, followPending { followPending = false; follow(charging.state.session) }
         }
         .onChange(of: tabsShown) { _, _ in
             if !AppTab.shown(tabsShown).contains(selection) { selection = .settings }
@@ -150,7 +159,7 @@ struct NavRoot<Content: View>: View {
 /// The safety notice: on first launch, and on every launch only if the rider turns that on.
 struct RiskNotice: View {
     var onAccept: (() -> Void)? = nil
-    @AppStorage("riskNoticeEveryLaunch") private var everyLaunch = false
+    @AppStorage("riskNoticeEveryLaunch") private var everyLaunch = true
 
     static let text = """
     energiCAN is an unofficial app. It is not made, endorsed or supported by Energica.

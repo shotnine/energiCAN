@@ -159,8 +159,9 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
     /** Monitors several filter groups in turn, [dwell] seconds each. */
     suspend fun startMonitor(filters: List<CanFilter>, dwell: Double = 0.7) = startSchedule(filters.map { it to dwell })
 
-    /** Monitors filter groups in turn, each for its own number of seconds. */
-    suspend fun startSchedule(schedule: List<Pair<CanFilter, Double>>) {
+    /** Monitors filter groups in turn, each for its own number of seconds. [skip] is asked before each
+     *  step (by index) and can pass over it for now, keeping the adapter on the current filter longer. */
+    suspend fun startSchedule(schedule: List<Pair<CanFilter, Double>>, skip: ((Int) -> Boolean)? = null) {
         val first = schedule.firstOrNull() ?: return
         rotationJob?.cancel()
         rotationJob = null
@@ -174,6 +175,7 @@ class Elm327(val transport: BleTransport, private val scope: CoroutineScope) {
                 if (!isActive || mode != Mode.MONITORING) return@launch
                 i = (i + 1) % schedule.size
                 if (schedule[i].first == currentFilter) continue
+                if (skip?.invoke(i) == true) continue
                 try {
                     monitorOne(schedule[i].first)
                 } catch (e: CancellationException) {

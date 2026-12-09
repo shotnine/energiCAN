@@ -39,10 +39,11 @@ final class ChargeController: ObservableObject {
         var socLimitPct: Int?       // 0x121 0x2C b2
         var inletPresent: Bool?     // 0x610 b0 bit 3 (CM_INL_STS)
         var inletLocked: Bool?      // 0x610 b0 bit 4 (CM_INL_LKSTS)
+        var mainsA: Double?         // 0x305 b1 ÷ 10: measured wall current while AC charging
     }
 
     /// CAN IDs to include in the dashboard stream.
-    static let streamIDs: [UInt32] = [0x10A, 0x121, 0x610, 0x615, 0x620, 0x625]
+    static let streamIDs: [UInt32] = [0x10A, 0x121, 0x305, 0x610, 0x615, 0x620, 0x625]
 
     static let acFallbackCeiling = 15   // the only AC ceiling captured on the reference bike
 
@@ -85,6 +86,8 @@ final class ChargeController: ObservableObject {
             sessionTime = f.time
             live.inletPresent = d[0] & 0x08 != 0
             live.inletLocked = d[0] & 0x10 != 0
+        case 0x305:
+            live.mainsA = Double(d[1]) / 10
         case 0x10A:
             live.acCommittedA = (Double(d[7]) / 7 * 10).rounded() / 10
         case 0x615 where d[1] == 0x01 && d[4...7].allSatisfy({ $0 == 0 }):
@@ -115,12 +118,18 @@ final class ChargeController: ObservableObject {
         }
     }
 
+    /// While a snapshot's bus scan has the dongle (~25 s), 0x610 isn't streamed; keep the last
+    /// session instead of timing it out, which flipped the app to Ride and back mid-scan.
+    var holdSession = false {
+        didSet { if !holdSession { sessionTime = Date().timeIntervalSince1970 } }
+    }
+
     func publish() {
         var s = live
         if let b = sessionByte {
             // The stream visits 0x610 every second or so while charging, and every ~15 s
             // otherwise; 20 s keeps the controls from flickering off between visits.
-            let fresh = Date().timeIntervalSince1970 - sessionTime < 20
+            let fresh = holdSession || Date().timeIntervalSince1970 - sessionTime < 20
             s.session = !fresh ? .none : b == 0x02 ? .ac : b == 0x23 ? .dc : .none
         } else {
             s.session = .unknown
@@ -256,21 +265,34 @@ final class ChargeController: ObservableObject {
         var savedAt: Date
         var dc: Bool
         var average: Bool? = nil
+        /// The same estimate on the other basis (current rate vs session average), when there was one.
+        var altFinish: Date? = nil
+        var altKW: Double? = nil
+        /// The bike's own (dash) estimate at the time, uncapped.
+        var bikeFinish: Date? = nil
+        var bikeTarget: Int? = nil
     }
+
+    /// The bike's estimate this tick, set by AppModel before `updateEta` so it's saved with the ETA.
+    var bikeNow: (minutes: Int, target: Int)?
 
     static let lastEtaKey = "charge.lastEta"
     @Published private(set) var lastEta: SavedETA? = UserDefaults.standard.data(forKey: ChargeController.lastEtaKey)
         .flatMap { try? JSONDecoder().decode(SavedETA.self, from: $0) }
 
     private func saveEta(_ e: ChargeETA, soc: Double, dc: Bool) {
-        let finish = Date(timeIntervalSince1970: (e.finish.timeIntervalSince1970 / 60).rounded() * 60)
-        // Write when the shown finish minute, target or SOC moves, not on every tick.
+        let minute = { (d: Date) in Date(timeIntervalSince1970: (d.timeIntervalSince1970 / 60).rounded() * 60) }
+        let finish = minute(e.finish)
+        let alt = e.altFinish.map(minute)
+        let bike = bikeNow.map { minute(Date().addingTimeInterval(Double($0.minutes) * 60)) }
+        // Write when a shown finish minute, target or SOC moves, not on every tick.
         if let old = lastEta, old.finish == finish, old.targetPct == e.targetPct, Int(old.socPct) == Int(soc), old.dc == dc,
-           (old.average ?? false) == e.usesAverage {
+           (old.average ?? false) == e.usesAverage, old.altFinish == alt, old.bikeFinish == bike {
             return
         }
         let saved = SavedETA(finish: finish, targetPct: e.targetPct, socPct: soc, kW: e.kW, savedAt: Date(), dc: dc,
-                             average: e.usesAverage)
+                             average: e.usesAverage, altFinish: alt, altKW: e.altKW,
+                             bikeFinish: bike, bikeTarget: bikeNow?.target)
         lastEta = saved
         if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: Self.lastEtaKey) }
     }
@@ -279,6 +301,56 @@ final class ChargeController: ObservableObject {
         avgEnergyKWh = 0
         avgSeconds = 0
         if avgSince != nil { avgSince = nil }
+    }
+
+    // MARK: - The bike's own estimate, uncapped
+
+    /// The dash's "Estimated time left" isn't on the bus, and on AC it's capped at 9 h 59 min.
+    /// It is energy ÷ input power: (target − SOC) × ~163 Wh per % ÷ power, where the power is the
+    /// wall's (mains V × measured mains A) on AC and the pack's (V × A) on DC, and the target is
+    /// 100 % on AC, 80 % on DC. Checked against 3 dash readings taken with snapshots
+    /// (5.2/8.4/13.7 A: 320/198/122 min vs the dash's 320/200/123) and one DC reading (~165 Wh/%).
+    /// It runs long above ~85 % SOC, where the dash shortens. "Match the dash" refits Wh per %.
+    static let bikeEtaWhKey = "charge.bikeEtaWhPerPct"
+    static let defaultBikeEtaWh = 163.0
+
+    struct BikeEtaInputs { var powerKW: Double; var whPerPct: Double; var target: Int; var dc: Bool }
+
+    /// The power the bike's estimate divides by, or nil when not charging or it isn't known.
+    func bikeEtaInputs(_ signals: SignalStore) -> BikeEtaInputs? {
+        let wh = UserDefaults.standard.object(forKey: Self.bikeEtaWhKey) as? Double ?? Self.defaultBikeEtaWh
+        switch state.session {
+        case .ac:
+            guard let a = state.mainsA ?? state.acCommittedA, a >= 0.5 else { return nil }
+            let v = signals.value(for: .mainsVoltage).flatMap { $0 > 90 ? $0 : nil } ?? 230
+            return .init(powerKW: v * a / 1000, whPerPct: wh, target: 100, dc: false)
+        case .dc:
+            guard let v = signals.value(for: .packVoltage), v > 100 else { return nil }
+            let a = signals.value(for: .packCurrent).map(abs).flatMap { $0 >= 1 ? $0 : nil } ?? state.dcTargetA.map(Double.init)
+            guard let a, a >= 1 else { return nil }
+            return .init(powerKW: v * a / 1000, whPerPct: wh, target: 80, dc: true)
+        default:
+            return nil
+        }
+    }
+
+    /// Minutes to the dash's target as the bike would estimate them, without its 9 h 59 min cap.
+    func bikeEta(_ signals: SignalStore) -> (minutes: Int, target: Int)? {
+        guard let soc = signals.value(for: .soc), let i = bikeEtaInputs(signals), soc.rounded() < Double(i.target) else { return nil }
+        let hours = (Double(i.target) - soc.rounded()) * i.whPerPct / 1000 / i.powerKW
+        return (Int((hours * 60).rounded()), i.target)
+    }
+
+    /// Refits Wh per % from what the dash shows now. Returns false without a reading or a sane value.
+    @discardableResult
+    func matchDash(minutes: Int, _ signals: SignalStore) -> Bool {
+        guard let soc = signals.value(for: .soc), let i = bikeEtaInputs(signals), soc.rounded() < Double(i.target),
+              minutes > 0, i.dc || minutes < 599 else { return false }
+        let wh = Double(minutes) / 60 * i.powerKW * 1000 / (Double(i.target) - soc.rounded())
+        guard wh > 50, wh < 400 else { return false }
+        UserDefaults.standard.set(wh.rounded(), forKey: Self.bikeEtaWhKey)
+        objectWillChange.send()
+        return true
     }
 
     func clearLastEta() {

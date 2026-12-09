@@ -22,6 +22,8 @@ final class AppModel: ObservableObject {
     /// Frames collected during a snapshot's bus scan (latest per ID, with a count); nil otherwise.
     var snapshotFrames: [UInt32: (frame: CANFrame, count: Int)]?
     /// Progress text while a snapshot is being made.
+    /// True while All signals is open, so following the bike between Ride and Charge waits.
+    @Published var detailOpen = false
     @Published var snapshotStatus: String?
 
     /// Peak drive power and peak regen since the stream started (kW, both positive).
@@ -293,6 +295,7 @@ final class AppModel: ObservableObject {
                 Task { await self.charging.evaluateGoal(soc: soc, spreadMv: spread) }
             }
         }
+        charging.bikeNow = charging.bikeEta(signals)
         charging.updateEta(soc: signals.value(for: .soc), powerKW: currentPowerKW,
                            packVolts: signals.value(for: .packVoltage), mainsVolts: signals.value(for: .mainsVoltage),
                            capacityKWh: ChargePlanner.chargeKWh)
@@ -471,7 +474,23 @@ final class AppModel: ObservableObject {
             var schedule: [(filter: CANFilter, dwell: Double)] = []
             for s in slow { schedule += [(fast, 0.7), s] }
             if schedule.isEmpty { schedule = [(fast, 0.7)] }
-            try await elm.startMonitor(schedule: schedule)
+            // Watch the charge manager (0x610) while stopped: first thing after going live, then
+            // every ~6 steps (~5 s), so plugging in is noticed quickly. A full rotation is about a
+            // minute, which is how long the charge controls could stay greyed out before. While
+            // moving those extra looks are skipped, so riding refreshes are unaffected.
+            var probeSteps = Set<Int>()
+            if let probe = groups.first(where: { $0.passes(0x610) }) {
+                var withProbes: [(filter: CANFilter, dwell: Double)] = [(probe, 1.0)]
+                probeSteps.insert(0)
+                for (n, step) in schedule.enumerated() {
+                    withProbes.append(step)
+                    if n % 6 == 5 { probeSteps.insert(withProbes.count); withProbes.append((probe, 0.6)) }
+                }
+                schedule = withProbes
+            }
+            try await elm.startMonitor(schedule: schedule) { [weak self] i in
+                probeSteps.contains(i) && (self?.currentSpeedKmh ?? 0) > 3
+            }
             dashboardStreaming = true
             lastMonitoringSeen = Date().timeIntervalSince1970
             return

@@ -193,6 +193,8 @@ object ChargePlanner {
         val mode: Mode = Mode.AC,
         val socPct: Double,
         val slowAtPct: Double = 80.0,
+        /** Off: one stage straight to finalPct, no slow (balance-assist) stage. */
+        val slowDown: Boolean = true,
         val finalPct: Double = 100.0,
         val capacityKWh: Double,
         val mainsVolts: Double = 230.0,
@@ -220,7 +222,7 @@ object ChargePlanner {
     fun energyKWh(a: Double, b: Double, capacity: Double) = if (b > a) capacity * (min(b, 100.0) - max(a, 0.0)) / 100 else 0.0
 
     fun plan(i: Input): Result {
-        val slowAt = min(max(i.slowAtPct, 0.0), i.finalPct)
+        val slowAt = if (i.slowDown) min(max(i.slowAtPct, 0.0), i.finalPct) else i.finalPct
         val slowKW = packKW(i.slowAmps, i)
         val maxKW = packKW(i.maxAmps, i)
         val slowEnergy = energyKWh(max(i.socPct, slowAt), i.finalPct, i.capacityKWh)
@@ -238,7 +240,7 @@ object ChargePlanner {
             val perAmp = packKW(1, i)
             val needed = if (perAmp > 0) ceil(neededKW / perAmp).toInt() else i.maxAmps + 1
             feasible = needed <= i.maxAmps
-            amps = min(maxOf(needed, i.slowAmps, 1), i.maxAmps)
+            amps = min(maxOf(needed, if (i.slowDown) i.slowAmps else 1, 1), i.maxAmps)
         }
         val fastKW = packKW(amps, i)
         return Result(amps, fastEnergy / fastKW, slowHours, i.balanceHours, earliest, feasible, fastKW, slowKW)

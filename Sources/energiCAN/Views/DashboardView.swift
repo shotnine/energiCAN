@@ -53,6 +53,8 @@ struct DashboardView: View {
 
                         NavigationLink {
                             AllSignalsView()
+                                .onAppear { model.detailOpen = true }
+                                .onDisappear { model.detailOpen = false }
                         } label: {
                             Label("All signals", systemImage: "square.grid.2x2")
                                 .frame(maxWidth: .infinity)
@@ -1154,6 +1156,8 @@ private struct TiltPage: View {
     @State private var yaw = 150.0   // from behind and a little to the left: lean right shows as right
     @State private var dragYaw: Double?
     @State private var held: (roll: Double, pitch: Double)?
+    /// The yaw when a two-finger twist began; while set, one-finger lean/pitch is paused.
+    @State private var twistYaw: Double?
     @State private var smoother = TiltSmoother()
 
     var body: some View {
@@ -1219,7 +1223,7 @@ private struct TiltPage: View {
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { g in
                 BikeTouch.until = Date().addingTimeInterval(0.5)
-                guard let bus = demoBus else { return }
+                guard let bus = demoBus, twistYaw == nil else { return }
                 let r = max(-60, min(60, Double(g.translation.width) / 2.5))
                 let p = max(-10, min(10, Double(g.translation.height) / 12))
                 held = (r, p)
@@ -1231,7 +1235,24 @@ private struct TiltPage: View {
                 demoBus?.leanOverride = nil
                 demoBus?.pitchOverride = nil
                 held = nil
+                twistYaw = nil
             }, including: demoBus != nil ? .all : .subviews)
+        // Two fingers twisting turn the view in every mode, without touching lean or pitch.
+        .simultaneousGesture(RotateGesture(minimumAngleDelta: .degrees(3))
+            .onChanged { g in
+                BikeTouch.until = Date().addingTimeInterval(0.5)
+                if twistYaw == nil {
+                    twistYaw = yaw
+                    demoBus?.leanOverride = nil
+                    demoBus?.pitchOverride = nil
+                    held = nil
+                }
+                yaw = (twistYaw ?? yaw) - g.rotation.degrees * 1.5
+            }
+            .onEnded { _ in
+                BikeTouch.until = Date().addingTimeInterval(0.3)
+                if demoBus == nil { twistYaw = nil }   // in the demo, cleared when the last finger lifts
+            })
         .simultaneousGesture(DragGesture(minimumDistance: 8)
             .onChanged { g in
                 BikeTouch.until = Date().addingTimeInterval(0.5)
@@ -1240,7 +1261,7 @@ private struct TiltPage: View {
             }
             .onEnded { _ in dragYaw = nil; BikeTouch.until = Date().addingTimeInterval(0.3) }, including: demoBus == nil ? .all : .subviews)
         .overlay(alignment: .bottom) {
-            Text(demoBus != nil ? "Drag the bike: sideways to lean, up or down to pitch" : "Drag to turn the view")
+            Text(demoBus != nil ? "Drag to lean and pitch · twist two fingers to turn the view" : "Drag or twist two fingers to turn the view")
                 .font(.caption2).foregroundStyle(Palette.dim)
                 .offset(y: 16)
         }
@@ -1385,8 +1406,11 @@ private struct ChargeDash: View {
             guard let v = signals.value(named: "Charger DC voltage"), let a = signals.value(named: "Charger DC current") else { return nil }
             return v * a / 1000
         }()
-        let showCharger = powerSource == "charger"
-        let power = showCharger ? charger : battery
+        let wall: Double? = {
+            guard s.session == .ac, let v = signals.value(for: .mainsVoltage), let a = s.mainsA else { return nil }
+            return v * a / 1000
+        }()
+        let power = powerSource == "charger" ? charger : powerSource == "wall" ? wall : battery
         VStack(spacing: 22) {
             BatteryBar(soc: signals.value(for: .soc))
             VStack(spacing: 10) {
@@ -1406,8 +1430,10 @@ private struct ChargeDash: View {
                     .foregroundStyle(present && s.inletLocked != true ? Palette.drive : Palette.dim)
                 }
                 HStack {
-                    Stat(title: showCharger ? "Charger" : "Battery", value: power.map { String(format: "%.2f kW", $0) } ?? "–",
-                         color: Palette.drive) { powerSource = showCharger ? "battery" : "charger" }
+                    Stat(title: powerSource == "charger" ? "Charger" : powerSource == "wall" ? "Wall" : "Battery",
+                         value: power.map { String(format: "%.2f kW", $0) } ?? "–", color: Palette.drive) {
+                        powerSource = powerSource == "battery" ? "charger" : powerSource == "charger" ? "wall" : "battery"
+                    }
                     Stat(title: "Current", value: signals.value(for: .packCurrent).map { String(format: "%.1f A", abs($0)) } ?? "–")
                     Stat(title: "Pack", value: signals.value(for: .packVoltage).map { String(format: "%.0f V", $0) } ?? "–")
                 }
@@ -1441,6 +1467,11 @@ private struct ChargeDash: View {
 /// (kept across disconnects and relaunches; hold to clear it).
 private struct ChargeFinishCard: View {
     @EnvironmentObject var charging: ChargeController
+    @EnvironmentObject var signals: SignalStore
+    @State private var matching = false
+    @State private var dashH = ""
+    @State private var dashM = ""
+    @State private var matchFailed = false
     /// "current" (smoothed over ~15 s) or "average" (since the session started).
     @AppStorage("charge.etaBasis") private var etaBasis = "current"
 
@@ -1456,17 +1487,57 @@ private struct ChargeFinishCard: View {
                 .contentShape(Rectangle())
                 .onTapGesture { etaBasis = etaBasis == "average" ? "current" : "average" }
                 .accessibilityAddTraits(.isButton)
+                .contextMenu {
+                    if charging.bikeEtaInputs(signals) != nil {
+                        Button("Match the dash…", systemImage: "gauge.with.needle") { dashH = ""; dashM = ""; matching = true }
+                    }
+                }
+                .alert("Match the dash", isPresented: $matching) {
+                    TextField("Hours", text: $dashH).keyboardType(.numberPad)
+                    TextField("Minutes", text: $dashM).keyboardType(.numberPad)
+                    Button("Cancel", role: .cancel) {}
+                    Button("Match") {
+                        let mins = (Int(dashH) ?? 0) * 60 + (Int(dashM) ?? 0)
+                        matchFailed = !charging.matchDash(minutes: mins, signals)
+                    }
+                } message: {
+                    Text("Enter the dash's \"Estimated time left\" as shown now. On AC it must be under 9 h 59 min, the dash's cap.")
+                }
+                .alert("Couldn't match", isPresented: $matchFailed) { Button("OK") {} } message: {
+                    Text("It needs a charge with a current reading, and on AC a dash time under 9 h 59 min.")
+                }
         } else if let s = charging.lastEta {
-            let past = s.finish <= Date()
-            card(icon: "clock.arrow.circlepath", title: "Last charge estimate",
-                 value: "\(s.targetPct) % \(past ? "was due" : "due") \(Self.time(s.finish))",
-                 detail: "Estimated \(Self.time(s.savedAt)) at \(Int(s.socPct)) %, \(s.dc ? "DC" : "AC") \(String(format: "%.1f", s.kW)) kW"
-                         + (s.average == true ? " (session average)." : ".")
-                         + (past ? "" : " About \(Self.duration(Int(s.finish.timeIntervalSinceNow / 60))) left."))
+            savedCard(s)
+                .contentShape(Rectangle())
+                .onTapGesture { etaBasis = etaBasis == "average" ? "current" : "average" }
+                .accessibilityAddTraits(.isButton)
                 .contextMenu {
                     Button("Clear", systemImage: "trash", role: .destructive) { charging.clearLastEta() }
                 }
         }
+    }
+
+    /// The saved estimate on the basis picked now (tap flips it, as on the live card), with the
+    /// other basis and the bike's own estimate when they were saved too.
+    private func savedCard(_ s: ChargeController.SavedETA) -> some View {
+        let savedAvg = s.average == true
+        let flip = (etaBasis == "average") != savedAvg && s.altFinish != nil && s.altKW != nil
+        let finish = flip ? s.altFinish! : s.finish
+        let kW = flip ? s.altKW! : s.kW
+        let avg = flip ? !savedAvg : savedAvg
+        let past = finish <= Date()
+        var detail = "Estimated \(Self.time(s.savedAt)) at \(Int(s.socPct)) %, \(s.dc ? "DC" : "AC") \(String(format: "%.1f", kW)) kW"
+            + (avg ? " (session average)." : " (current rate).")
+            + (past ? "" : " About \(Self.duration(Int(finish.timeIntervalSinceNow / 60))) left.")
+        if let other = flip ? s.finish : s.altFinish {
+            detail += "\nAt the \(avg ? "current rate" : "average"): \(Self.time(other))."
+        }
+        if let b = s.bikeFinish, let t = s.bikeTarget {
+            detail += "\nBike's estimate to \(t) %: \(Self.time(b))."
+        }
+        detail += s.altFinish != nil ? "\nTap to show the \(avg ? "current rate" : "average"). Hold to clear." : "\nHold to clear."
+        return card(icon: "clock.arrow.circlepath", title: "Last charge estimate",
+                    value: "\(s.targetPct) % \(past ? "was due" : "due") \(Self.time(finish))", detail: detail)
     }
 
     private func liveDetail(_ e: ChargeController.ChargeETA) -> String {
@@ -1483,7 +1554,11 @@ private struct ChargeFinishCard: View {
         } else if !e.usesAverage, etaBasis == "average" {
             detail += "\nThe average is ready after 2 minutes of charging."
         }
-        return detail + "\nTap to use the " + (etaBasis == "average" ? "current rate." : "average.")
+        if let bike = charging.bikeEta(signals) {
+            detail += "\nBike's estimate to \(bike.target) %: \(Self.duration(bike.minutes)) (\(Self.time(Date().addingTimeInterval(Double(bike.minutes) * 60))))"
+                + (bike.target == 100 && bike.minutes >= 599 ? ", the dash shows 9 h 59." : ".")
+        }
+        return detail + "\nTap to use the " + (etaBasis == "average" ? "current rate." : "average.") + " Hold to match the dash."
     }
 
     private func card(icon: String, title: String, value: String, detail: String) -> some View {

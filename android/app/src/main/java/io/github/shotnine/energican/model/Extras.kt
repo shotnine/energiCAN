@@ -169,6 +169,8 @@ class BlinkerAlerts(context: Context) : SensorEventListener {
     enum class Sound { TICK, TOCK, ALARM }
 
     val clicksOn get() = Prefs.bool("blinker.click", false).value
+    /** Seconds the signal must be on before clicking starts (0 = right away). */
+    val clickDelay get() = Prefs.double("blinker.clickDelay", 0.0).value
     val nagVisual get() = Prefs.bool("blinker.nagVisual", true).value
     private val nagAudio get() = Prefs.bool("blinker.nagAudio", false).value
     private val nagSeconds get() = Prefs.double("blinker.nagSeconds", 20.0).value
@@ -183,7 +185,7 @@ class BlinkerAlerts(context: Context) : SensorEventListener {
     private var straightSince: Double? = null
 
     fun update(blinker: AppModel.Blinker, onFor: Double, speedKmh: Double?, toggled: Boolean, lit: Boolean, dt: Double) {
-        if (toggled && blinker != AppModel.Blinker.OFF && clicksOn) play(if (lit) Sound.TICK else Sound.TOCK)
+        if (toggled && blinker != AppModel.Blinker.OFF && clicksOn && onFor >= clickDelay) play(if (lit) Sound.TICK else Sound.TOCK)
         if (blinker != side) {
             side = blinker; headingChange = 0.0; turned = false; straightSince = null; nagging = false
         }

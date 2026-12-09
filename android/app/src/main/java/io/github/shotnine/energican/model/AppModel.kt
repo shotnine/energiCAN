@@ -246,6 +246,7 @@ class AppModel(context: Context) {
                 scope.launch { charging.evaluateGoal(soc, spread) }
             }
         }
+        charging.bikeNow = charging.bikeEta(signals)
         charging.updateEta(signals.value(SignalRole.SOC), currentPowerKW, signals.value(SignalRole.PACK_VOLTAGE),
             signals.value(SignalRole.MAINS_VOLTAGE), ChargePlanner.chargeKWh)
         liveNote.update(this)
@@ -366,8 +367,20 @@ class AppModel(context: Context) {
             val other = groups.filter { g -> heroIds.none { g.passes(it) } }
             val slow = if (hero.isEmpty() || other.isEmpty()) groups.map { it to 0.7 }
                 else other.flatMap { o -> hero.map { it to 0.5 } + (o to 0.8) }
-            val schedule = slow.flatMap { listOf(fast to 0.7, it) }.ifEmpty { listOf(fast to 0.7) }
-            elm.startSchedule(schedule)
+            // Watch the charge manager (0x610) while stopped: first thing after going live, then every
+            // ~6 steps (~5 s), so plugging in is noticed quickly (a full rotation is about a minute).
+            // While moving those extra looks are skipped, so riding refreshes are unaffected. Same as iOS.
+            val base = slow.flatMap { listOf(fast to 0.7, it) }.ifEmpty { listOf(fast to 0.7) }
+            val probe = groups.firstOrNull { it.passes(0x610) }
+            val probeSteps = HashSet<Int>()
+            val schedule = if (probe == null) base else buildList {
+                probeSteps += 0; add(probe to 1.0)
+                base.forEachIndexed { n, step ->
+                    add(step)
+                    if (n % 6 == 5) { probeSteps += size; add(probe to 0.6) }
+                }
+            }
+            elm.startSchedule(schedule) { i -> i in probeSteps && (currentSpeedKmh ?: 0.0) > 3 }
             dashboardStreaming = true
             lastMonitoringSeen = nowSec()
             return

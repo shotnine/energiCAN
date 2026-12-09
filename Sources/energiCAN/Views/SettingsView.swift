@@ -67,6 +67,7 @@ struct SettingsView: View {
     @AppStorage("blinker.edge") private var blinkEdge = false
     @AppStorage("blinker.click") private var blinkClick = false
     @AppStorage("blinker.clickVolume") private var clickVolume = 0.6
+    @AppStorage("blinker.clickDelay") private var clickDelay = 0.0
     @AppStorage("blinker.nagVisual") private var nagVisual = true
     @AppStorage("blinker.nagAudio") private var nagAudio = false
     @AppStorage("blinker.nagSeconds") private var nagSeconds = 20.0
@@ -264,6 +265,8 @@ struct SettingsView: View {
                             }
                             Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
                         }
+                        Stepper(clickDelay == 0 ? "Click: right away" : String(format: "Click: after %.0f s on", clickDelay),
+                                value: $clickDelay, in: 0...60, step: clickDelay < 10 ? 1 : 5)
                     }
                     Stepper(String(format: "Left on: after %.0f s", nagSeconds), value: $nagSeconds, in: 5...120, step: 5)
                     Toggle("Left on: orange arrows", isOn: $nagVisual)

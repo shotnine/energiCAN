@@ -41,6 +41,7 @@ private fun plannerInput(model: AppModel): ChargePlanner.Input? {
     }
     return ChargePlanner.Input(
         mode = mode, socPct = soc, slowAtPct = c.plan.triggerPct.toDouble(),
+        slowDown = Prefs.bool("planner.slowDown", true).value,
         finalPct = Prefs.int("planner.final", 100).value.toDouble(),
         capacityKWh = ChargePlanner.chargeKWh,
         mainsVolts = s.value(SignalRole.MAINS_VOLTAGE)?.takeIf { it > 80 } ?: Prefs.double("planner.mains", 230.0).value,
@@ -62,7 +63,8 @@ fun plannerSummary(model: AppModel): String {
     return when {
         !r.feasible -> "$goal: not possible, earliest ${clock(r.earliestHours)}"
         r.fastAmps != null -> "$goal: start at ${r.fastAmps} A"
-        else -> "$goal: slow stage only"
+        input.slowDown -> "$goal: slow stage only"
+        else -> "$goal: already there"
     }
 }
 
@@ -74,6 +76,7 @@ fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
     var hours by Prefs.double("planner.hours", 12.0)
     var finalPct by Prefs.int("planner.final", 100)
     var balance by Prefs.bool("planner.balance", true)
+    var slowDown by Prefs.bool("planner.slowDown", true)
     var capacity by Prefs.double("planner.capacity", 21.5)
     var chargeKWh by Prefs.double(ChargePlanner.CHARGE_ENERGY_KEY, ChargePlanner.DEFAULT_CHARGE_KWH)
     var mains by Prefs.double("planner.mains", 230.0)
@@ -92,12 +95,14 @@ fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
                 StepperRow("Finish in", "${ChargePlanner.formatHours(hours)} · ${clock(hours)}", { hours = maxOf(0.5, hours - 0.5) }, { hours = minOf(24.0, hours + 0.5) })
                 SwitchRow("Add 1 h for cell balancing", balance) { balance = it }
             }
-            Group("Stages", "The planner picks the lowest stage-1 current that still finishes on time. These settings are shared with Balance assist.") {
-                StepperRow("Slow down at", "${plan.triggerPct} %", { charging.updatePlan(plan.copy(triggerPct = maxOf(50, plan.triggerPct - 5))) },
+            Group("Stages", if (slowDown) "The planner picks the lowest stage-1 current that still finishes on time. These settings are shared with Balance assist."
+                else "One stage at the lowest current that still finishes on time. Applying the plan turns Balance assist off.") {
+                SwitchRow("Slow down near the top", slowDown) { slowDown = it }
+                if (slowDown) StepperRow("Slow down at", "${plan.triggerPct} %", { charging.updatePlan(plan.copy(triggerPct = maxOf(50, plan.triggerPct - 5))) },
                     { charging.updatePlan(plan.copy(triggerPct = minOf(95, plan.triggerPct + 5))) })
-                if (isAc) StepperRow("Slow AC current", "${plan.acAmps} A", { charging.updatePlan(plan.copy(acAmps = maxOf(1, plan.acAmps - 1))) },
+                if (slowDown && isAc) StepperRow("Slow AC current", "${plan.acAmps} A", { charging.updatePlan(plan.copy(acAmps = maxOf(1, plan.acAmps - 1))) },
                     { charging.updatePlan(plan.copy(acAmps = minOf(charging.acCeiling, plan.acAmps + 1))) })
-                else StepperRow("Slow DC current", "${plan.dcAmps} A", { charging.updatePlan(plan.copy(dcAmps = maxOf(5, plan.dcAmps - 5))) },
+                else if (slowDown) StepperRow("Slow DC current", "${plan.dcAmps} A", { charging.updatePlan(plan.copy(dcAmps = maxOf(5, plan.dcAmps - 5))) },
                     { charging.updatePlan(plan.copy(dcAmps = minOf(maxOf(5, charging.dcCeiling ?: 75), plan.dcAmps + 5))) })
             }
             Group("Battery and supply", "Battery capacity is used for range. Charge energy is what a full 0–100 % charge puts into the pack, about 19.9 kWh measured on real charges; it sets the charge time here and on the Charge screen. AC current is measured at the wall (about 90 % reaches the pack); DC current is measured at the pack. Real charging slows a little near 100 %, so leave some margin.") {
@@ -119,9 +124,9 @@ fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
             if (input != null && result != null) {
                 Group("Plan") {
                     result.fastAmps?.let { fast ->
-                        StageRow("%.0f %% → %.0f %%".format(input.socPct, input.slowAtPct), "%d A · %.1f kW".format(fast, result.fastKW), result.fastHours, result.fastHours)
+                        StageRow("%.0f %% → %.0f %%".format(input.socPct, if (slowDown) input.slowAtPct else finalPct.toDouble()), "%d A · %.1f kW".format(fast, result.fastKW), result.fastHours, result.fastHours)
                     }
-                    StageRow("%.0f %% → %d %%".format(maxOf(input.socPct, input.slowAtPct), finalPct), "%d A · %.1f kW".format(input.slowAmps, result.slowKW),
+                    if (slowDown) StageRow("%.0f %% → %d %%".format(maxOf(input.socPct, input.slowAtPct), finalPct), "%d A · %.1f kW".format(input.slowAmps, result.slowKW),
                         result.slowHours, result.fastHours + result.slowHours)
                     if (result.balanceHours > 0) StageRow("Balancing", "extra time at the top", result.balanceHours, result.totalHours)
                     ValueRow("Total", "${ChargePlanner.formatHours(result.totalHours)} · done ${clock(result.totalHours)}")
@@ -136,7 +141,8 @@ fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
                 Group(footer = when {
                     !charging.controlsAvailable -> "Turn on charging controls in Settings to apply a plan."
                     !canApply -> "Plug in and go live to apply the plan. You can still use it as a calculator."
-                    else -> "Sets the stage-1 current now, turns on Balance assist for the slow stage, and sets the bike's charge limit."
+                    slowDown -> "Sets the stage-1 current now, turns on Balance assist for the slow stage, and sets the bike's charge limit."
+                    else -> "Sets the charge current now and the bike's charge limit."
                 }) {
                     Button({ confirm = true }, Modifier.fillMaxWidth().padding(12.dp), enabled = canApply && !charging.busy) { Text("Apply plan to the bike") }
                     charging.status?.let { Footnote(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -144,14 +150,15 @@ fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
                 if (confirm) {
                     val lines = buildList {
                         result.fastAmps?.let { add("Set the ${input.mode.name} current to $it A now.") }
-                        add("At ${input.slowAtPct.toInt()} %, lower it to ${input.slowAmps} A (Balance assist).")
+                        if (slowDown) add("At ${input.slowAtPct.toInt()} %, lower it to ${input.slowAmps} A (Balance assist).")
+                        else if (charging.plan.enabled) add("Turn Balance assist off.")
                         add("Set the charge limit to $finalPct %.")
                     }
                     Confirm("Apply this charge plan?", lines.joinToString("\n"), "Send to bike", onDismiss = { confirm = false }) {
                         scope.launch {
                             val dc = input.mode == ChargePlanner.Mode.DC
                             result.fastAmps?.let { if (!charging.setCurrent(dc, it) && !charging.demoMode) return@launch }
-                            charging.updatePlan(charging.plan.copy(enabled = true))
+                            charging.updatePlan(charging.plan.copy(enabled = slowDown))
                             if (charging.state.socLimitPct != finalPct) charging.setSocLimit(finalPct, true)
                         }
                     }

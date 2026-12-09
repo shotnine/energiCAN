@@ -20,6 +20,8 @@ final class BlinkerAlerts {
 
     var clicksOn: Bool { bool("blinker.click", false) }
     var clickVolume: Float { Float(num("blinker.clickVolume", 0.6)) }
+    /// Seconds the signal must be on before clicking starts (0 = right away), so short signals stay quiet.
+    var clickDelay: Double { num("blinker.clickDelay", 0) }
     var nagVisual: Bool { bool("blinker.nagVisual", true) }
     var nagAudio: Bool { bool("blinker.nagAudio", false) }
     var nagSeconds: Double { num("blinker.nagSeconds", 20) }
@@ -42,7 +44,7 @@ final class BlinkerAlerts {
     /// `toggled` is true on each flash edge (the app's own 0.4 s flasher), `lit` its new phase.
     func update(blinker: AppModel.Blinker, onFor: TimeInterval, speedKmh: Double?,
                 toggled: Bool, lit: Bool, dt: Double, demo: Bool) {
-        if toggled && blinker != .off && clicksOn { play(lit ? .tick : .tock) }
+        if toggled && blinker != .off && clicksOn && onFor >= clickDelay { play(lit ? .tick : .tock) }
 
         if blinker != side {
             side = blinker

@@ -4,8 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -138,15 +141,25 @@ private enum class DashMode { RIDE, CHARGE }
 
 @Composable
 fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
+    // Kept above the subscreens so opening All signals doesn't reset the Ride/Charge choice.
+    var picked by rememberSaveable { mutableStateOf(DashMode.RIDE) }
+    var followed by rememberSaveable { mutableStateOf<String?>(null) }
+    val session = model.charging.state.session
+    val autoCharge by Prefs.bool("autoChargeView", true)
+    LaunchedEffect(session) {
+        // Follow the bike: plugged in → Charge, unplugged → Ride. A new plug-in overrides a manual pick.
+        if (followed == session.name) return@LaunchedEffect
+        val first = followed == null
+        followed = session.name
+        if (autoCharge && fixedCharge == null && (!first || session.charging))
+            picked = if (session.charging) DashMode.CHARGE else DashMode.RIDE
+    }
     when (nav.top) {
         "allSignals" -> { AllSignalsScreen(model) { nav.pop() }; return }
         "planner" -> { ChargePlannerScreen(model) { nav.pop() }; return }
     }
-    var picked by rememberSaveable { mutableStateOf(DashMode.RIDE) }
     val mode = when (fixedCharge) { null -> picked; true -> DashMode.CHARGE; false -> DashMode.RIDE }
     var error by remember { mutableStateOf<String?>(null) }
-    val session = model.charging.state.session
-    val autoCharge by Prefs.bool("autoChargeView", true)
     val compact by Prefs.bool("dash.compactHeader", false)
     val autoHide by Prefs.bool("dash.autoHideHeader", false)
     val hideSeconds by Prefs.double("dash.autoHideSeconds", 5.0)
@@ -154,10 +167,6 @@ fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
     var reveals by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
     val active = model.demo != null || model.dashboardStreaming
-    LaunchedEffect(session) {
-        // Follow the bike: plugged in → Charge, unplugged → Ride. A new plug-in overrides a manual pick.
-        if (autoCharge && fixedCharge == null) picked = if (session.charging) DashMode.CHARGE else DashMode.RIDE
-    }
     LaunchedEffect(autoHide, active, reveals, menuOpen) {
         // Tuck the controls away a few seconds after going live or starting a demo (not while a menu is open).
         if (!autoHide || !active) { hidden = false; return@LaunchedEffect }
@@ -995,22 +1004,39 @@ private fun TiltPage(model: AppModel) {
                 }.pointerInput(bus) {
                     // Outside the demo only sideways drags turn the view, so the page still scrolls.
                     if (bus == null) detectHorizontalDragGestures { change, dx -> change.consume(); yaw -= dx / density / 2 }
-                    else detectDragGestures(
-                        onDragStart = { drag = Offset.Zero },
-                        onDragEnd = { bus?.leanOverride = null; bus?.pitchOverride = null; held = null },
-                        onDragCancel = { bus?.leanOverride = null; bus?.pitchOverride = null; held = null },
-                    ) { change, amount ->
-                        change.consume()
-                        drag += amount
-                        val r = (drag.x / density / 2.5).coerceIn(-60.0, 60.0)
-                        val p = (drag.y / density / 12.0).coerceIn(-10.0, 10.0)
-                        held = r to p
-                        bus.leanOverride = r; bus.pitchOverride = p
+                    // Demo: one finger leans and pitches. A second finger turns the view instead (twist, or
+                    // slide both sideways) and pauses lean/pitch until every finger lifts.
+                    else awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        drag = Offset.Zero
+                        var twoFinger = false
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val down = e.changes.filter { it.pressed }
+                            if (down.isEmpty()) break
+                            if (down.size >= 2 && !twoFinger) {
+                                twoFinger = true
+                                bus.leanOverride = null; bus.pitchOverride = null; held = null
+                            }
+                            if (twoFinger) {
+                                if (down.size >= 2) {
+                                    yaw -= e.calculateRotation() * 1.5 + e.calculatePan().x / density / 2
+                                }
+                            } else {
+                                drag += e.calculatePan()
+                                val r = (drag.x / density / 2.5).coerceIn(-60.0, 60.0)
+                                val p = (drag.y / density / 12.0).coerceIn(-10.0, 10.0)
+                                held = r to p
+                                bus.leanOverride = r; bus.pitchOverride = p
+                            }
+                            e.changes.forEach { it.consume() }
+                        }
+                        bus.leanOverride = null; bus.pitchOverride = null; held = null
                     }
                 }) {
                     Bike3D(shownRoll.toDouble(), shownPitch.toDouble(), yaw, Modifier.matchParentSize())
                 }
-                Footnote(if (bus != null) "Drag the bike: sideways to lean, up or down to pitch" else "Drag to turn the view",
+                Footnote(if (bus != null) "Drag to lean and pitch · two fingers to turn the view" else "Drag to turn the view",
                     align = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 0.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Gauge("Roll", roll, roll?.let { if (it < -0.5) "left" else if (it > 0.5) "right" else "level" }, Modifier.weight(1f), null)
@@ -1125,9 +1151,10 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
     // "battery" = pack V × A (what goes into the cells, used for the ETA);
     // "charger" = the onboard charger's output, 0x305 V × A (AC only; includes the 12 V load).
     var powerSource by Prefs.string("charge.powerSource", "battery")
-    val showCharger = powerSource == "charger"
     val charger = sig.valueNamed("Charger DC voltage")?.let { v -> sig.valueNamed("Charger DC current")?.let { a -> v * a / 1000 } }
-    val power = if (showCharger) charger else model.currentPowerKW?.let { abs(it) }
+    val wall = if (s.session != ChargeController.Session.AC) null
+        else sig.value(SignalRole.MAINS_VOLTAGE)?.let { v -> s.mainsA?.let { a -> v * a / 1000 } }
+    val power = when (powerSource) { "charger" -> charger; "wall" -> wall; else -> model.currentPowerKW?.let { abs(it) } }
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         BatteryBar(sig.value(SignalRole.SOC))
         Card {
@@ -1146,8 +1173,8 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
                 }
             }
             Row(Modifier.padding(top = 10.dp)) {
-                Stat(if (showCharger) "Charger" else "Battery", power?.let { "%.2f kW".format(it) } ?: "–", Palette.drive,
-                    onTap = { powerSource = if (showCharger) "battery" else "charger" })
+                Stat(when (powerSource) { "charger" -> "Charger"; "wall" -> "Wall"; else -> "Battery" }, power?.let { "%.2f kW".format(it) } ?: "–", Palette.drive,
+                    onTap = { powerSource = when (powerSource) { "battery" -> "charger"; "charger" -> "wall"; else -> "battery" } })
                 Stat("Current", sig.value(SignalRole.PACK_CURRENT)?.let { "%.1f A".format(abs(it)) } ?: "–")
                 Stat("Pack", sig.value(SignalRole.PACK_VOLTAGE)?.let { "%.0f V".format(it) } ?: "–")
             }
@@ -1414,11 +1441,37 @@ private fun EmptyMapCard(model: AppModel) {
     }
 }
 
+/** Asks for the dash's "Estimated time left @ 100 % SOC" (hours + minutes). */
+@Composable
+private fun MatchDashDialog(onDismiss: () -> Unit, onMatch: (Int) -> Unit) {
+    var h by remember { mutableStateOf("") }
+    var m by remember { mutableStateOf("") }
+    val numbers = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Match the dash") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Enter the dash's \"Estimated time left\" as shown now. On AC it must be under 9 h 59 min, the dash's cap.", fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(h, { h = it.filter(Char::isDigit).take(1) }, label = { Text("Hours") },
+                        keyboardOptions = numbers, singleLine = true, modifier = Modifier.weight(1f))
+                    androidx.compose.material3.OutlinedTextField(m, { m = it.filter(Char::isDigit).take(2) }, label = { Text("Minutes") },
+                        keyboardOptions = numbers, singleLine = true, modifier = Modifier.weight(1f))
+                }
+            }
+        },
+        confirmButton = { TextButton({ onMatch((h.toIntOrNull() ?: 0) * 60 + (m.toIntOrNull() ?: 0)) }) { Text("Match") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
 /** Estimated charge finish: live while charging, otherwise the last saved estimate
  *  (kept across disconnects and relaunches; hold to clear it). */
 @Composable
 private fun ChargeFinishCard(model: AppModel) {
     val ch = model.charging
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() } }
     fun time(ms: Long): String {
@@ -1450,20 +1503,48 @@ private fun ChargeFinishCard(model: AppModel) {
                 append(if (e.usesAverage) "\nAt the current ${kw(e.altKW)} kW: ${time(alt)}."
                        else "\nAt the average ${kw(e.altKW)} kW$since: ${time(alt)}.")
             } else if (!e.usesAverage && basis == "average") append("\nThe average is ready after 2 minutes of charging.")
-            append("\nTap to use the " + if (basis == "average") "current rate." else "average.")
+            ch.bikeEta(model.signals)?.let { (bike, target) ->
+                append("\nBike's estimate to $target %: ${duration(bike)} (${time(System.currentTimeMillis() + bike * 60_000L)})" +
+                    if (target == 100 && bike >= 599) ", the dash shows 9 h 59." else ".")
+            }
+            append("\nTap to use the " + (if (basis == "average") "current rate." else "average.") + " Hold to match the dash.")
         }
-        Box(Modifier.clickable { basis = if (basis == "average") "current" else "average" }) {
+        var matching by remember { mutableStateOf(false) }
+        Box(Modifier.pointerInput(Unit) {
+            detectTapGestures(
+                onTap = { basis = if (basis == "average") "current" else "average" },
+                onLongPress = { if (ch.bikeEtaInputs(model.signals) != null) matching = true })
+        }) {
             Card { body("Charge finish", "${e.targetPct} % at ${time(e.finishMillis)}", detail) }
         }
+        if (matching) MatchDashDialog(onDismiss = { matching = false }) { mins ->
+            matching = false
+            if (!ch.matchDash(mins, model.signals))
+                android.widget.Toast.makeText(ctx, "Couldn't match: needs a charge with a current reading, and on AC a dash time under 9 h 59.", android.widget.Toast.LENGTH_LONG).show()
+        }
     } else if (saved != null) {
-        val past = saved.finishMillis <= now
+        // Shown on the basis picked now (tap flips it, as on the live card), with the other basis and the
+        // bike's own estimate when they were saved too.
+        var basis by ch.etaBasisPref
+        val flip = (basis == "average") != saved.average && saved.altFinishMillis != null && saved.altKW != null
+        val finish = if (flip) saved.altFinishMillis!! else saved.finishMillis
+        val kW = if (flip) saved.altKW!! else saved.kW
+        val avg = if (flip) !saved.average else saved.average
+        val past = finish <= now
         var menu by remember { mutableStateOf(false) }
-        Box(Modifier.onHold { menu = true }) {
+        val detail = buildString {
+            append("Estimated ${time(saved.savedAtMillis)} at ${saved.socPct.toInt()} %, ${if (saved.dc) "DC" else "AC"} ${"%.1f".format(kW)} kW")
+            append(if (avg) " (session average)." else " (current rate).")
+            if (!past) append(" About ${duration(((finish - now) / 60_000).toInt())} left.")
+            (if (flip) saved.finishMillis else saved.altFinishMillis)?.let { append("\nAt the ${if (avg) "current rate" else "average"}: ${time(it)}.") }
+            if (saved.bikeFinishMillis != null && saved.bikeTarget != null) append("\nBike's estimate to ${saved.bikeTarget} %: ${time(saved.bikeFinishMillis)}.")
+            append(if (saved.altFinishMillis != null) "\nTap to show the ${if (avg) "current rate" else "average"}. Hold to clear." else "\nHold to clear.")
+        }
+        Box(Modifier.pointerInput(Unit) {
+            detectTapGestures(onTap = { basis = if (basis == "average") "current" else "average" }, onLongPress = { menu = true })
+        }) {
             Card {
-                body("Last charge estimate", "${saved.targetPct} % ${if (past) "was due" else "due"} ${time(saved.finishMillis)}",
-                    "Estimated ${time(saved.savedAtMillis)} at ${saved.socPct.toInt()} %, ${if (saved.dc) "DC" else "AC"} ${"%.1f".format(saved.kW)} kW" +
-                        (if (saved.average) " (session average)." else ".") +
-                        if (past) "" else " About ${duration(((saved.finishMillis - now) / 60_000).toInt())} left.")
+                body("Last charge estimate", "${saved.targetPct} % ${if (past) "was due" else "due"} ${time(finish)}", detail)
             }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { Text("Clear") }, onClick = { menu = false; ch.clearLastEta() })

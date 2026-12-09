@@ -5,6 +5,7 @@ private struct PlannerSettings {
     @AppStorage("planner.hours") var hours = 12.0
     @AppStorage("planner.final") var finalPct = 100
     @AppStorage("planner.balance") var addBalanceHour = true
+    @AppStorage("planner.slowDown") var slowDown = true
     @AppStorage("planner.capacity") var capacityKWh = 21.5
     @AppStorage(ChargePlanner.chargeEnergyKey) var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage("planner.mains") var mainsVolts = 230.0
@@ -23,6 +24,7 @@ private func plannerInput(
         mode: mode,
         socPct: soc,
         slowAtPct: Double(charging.plan.triggerPct),
+        slowDown: settings.slowDown,
         finalPct: Double(settings.finalPct),
         capacityKWh: settings.chargeKWh,
         mainsVolts: signals.value(for: .mainsVoltage).flatMap { $0 > 80 ? $0 : nil } ?? settings.mainsVolts,
@@ -72,7 +74,7 @@ struct PlannerCard: View {
         let goal = "\(settings.finalPct) % by \(clock(settings.hours))"
         if !r.feasible { return "\(goal): not possible, earliest \(clock(r.earliestHours))" }
         if let a = r.fastAmps { return "\(goal): start at \(a) A" }
-        return "\(goal): slow stage only"
+        return settings.slowDown ? "\(goal): slow stage only" : "\(goal): already there"
     }
 }
 
@@ -84,6 +86,7 @@ struct ChargePlannerView: View {
     @AppStorage("planner.hours") private var hours = 12.0
     @AppStorage("planner.final") private var finalPct = 100
     @AppStorage("planner.balance") private var addBalanceHour = true
+    @AppStorage("planner.slowDown") private var slowDown = true
     @AppStorage("planner.capacity") private var capacityKWh = 21.5
     @AppStorage(ChargePlanner.chargeEnergyKey) private var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage("planner.mains") private var mainsVolts = 230.0
@@ -105,6 +108,8 @@ struct ChargePlannerView: View {
             }
 
             Section {
+                Toggle("Slow down near the top", isOn: $slowDown)
+                if slowDown {
                 Stepper(value: $charging.plan.triggerPct, in: 50...95, step: 5) {
                     LabeledContent("Slow down at", value: "\(charging.plan.triggerPct) %")
                 }
@@ -117,10 +122,13 @@ struct ChargePlannerView: View {
                         LabeledContent("Slow DC current", value: "\(charging.plan.dcAmps) A")
                     }
                 }
+                }
             } header: {
                 Text("Stages")
             } footer: {
-                Text("The planner picks the lowest stage-1 current that still finishes on time. These settings are shared with Balance assist.")
+                Text(slowDown
+                     ? "The planner picks the lowest stage-1 current that still finishes on time. These settings are shared with Balance assist."
+                     : "One stage at the lowest current that still finishes on time. Applying the plan turns Balance assist off.")
             }
 
             Section {
@@ -162,16 +170,18 @@ struct ChargePlannerView: View {
                 Section("Plan") {
                     if let fast = r.fastAmps {
                         stageRow(
-                            title: String(format: "%.0f %% → %.0f %%", input.socPct, input.slowAtPct),
+                            title: String(format: "%.0f %% → %.0f %%", input.socPct, slowDown ? input.slowAtPct : Double(finalPct)),
                             detail: String(format: "%d A · %.1f kW", fast, r.fastKW),
                             hours: r.fastHours, endsIn: r.fastHours
                         )
                     }
-                    stageRow(
-                        title: String(format: "%.0f %% → %d %%", max(input.socPct, input.slowAtPct), finalPct),
-                        detail: String(format: "%d A · %.1f kW", input.slowAmps, r.slowKW),
-                        hours: r.slowHours, endsIn: r.fastHours + r.slowHours
-                    )
+                    if slowDown {
+                        stageRow(
+                            title: String(format: "%.0f %% → %d %%", max(input.socPct, input.slowAtPct), finalPct),
+                            detail: String(format: "%d A · %.1f kW", input.slowAmps, r.slowKW),
+                            hours: r.slowHours, endsIn: r.fastHours + r.slowHours
+                        )
+                    }
                     if r.balanceHours > 0 {
                         stageRow(title: "Balancing", detail: "extra time at the top",
                                  hours: r.balanceHours, endsIn: r.totalHours)
@@ -234,13 +244,19 @@ struct ChargePlannerView: View {
     private func applyFooter(_ input: ChargePlanner.Input) -> String {
         if !charging.controlsAvailable { return "Turn on charging controls in Settings to apply a plan." }
         if !canApply(input) { return "Plug in and go live to apply the plan. You can still use it as a calculator." }
-        return "Sets the stage-1 current now, turns on Balance assist for the slow stage, and sets the bike's charge limit."
+        return slowDown
+            ? "Sets the stage-1 current now, turns on Balance assist for the slow stage, and sets the bike's charge limit."
+            : "Sets the charge current now and the bike's charge limit."
     }
 
     private func applySummary(_ input: ChargePlanner.Input, _ r: ChargePlanner.Result) -> String {
         var lines: [String] = []
         if let a = r.fastAmps { lines.append("Set the \(input.mode.rawValue.uppercased()) current to \(a) A now.") }
-        lines.append("At \(Int(input.slowAtPct)) %, lower it to \(input.slowAmps) A (Balance assist).")
+        if slowDown {
+            lines.append("At \(Int(input.slowAtPct)) %, lower it to \(input.slowAmps) A (Balance assist).")
+        } else if charging.plan.enabled {
+            lines.append("Turn Balance assist off.")
+        }
         lines.append("Set the charge limit to \(finalPct) %.")
         return lines.joined(separator: "\n")
     }
@@ -251,7 +267,7 @@ struct ChargePlannerView: View {
             let ok = await charging.setCurrent(dc: dc, amps: a)
             guard ok || charging.demoMode else { return }
         }
-        charging.plan.enabled = true
+        charging.plan.enabled = slowDown
         if charging.state.socLimitPct != finalPct {
             await charging.setSocLimit(finalPct, stationary: true)
         }

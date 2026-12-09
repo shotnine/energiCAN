@@ -41,6 +41,8 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
         val socLimitPct: Int? = null,
         val inletPresent: Boolean? = null,
         val inletLocked: Boolean? = null,
+        /** 0x305 b1 ÷ 10: measured wall current while AC charging. */
+        val mainsA: Double? = null,
     )
 
     data class BalancePlan(
@@ -77,6 +79,7 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
                 sessionByte = d[7]; sessionTime = f.time
                 live = live.copy(inletPresent = d[0] and 0x08 != 0, inletLocked = d[0] and 0x10 != 0)
             }
+            f.id == 0x305 -> live = live.copy(mainsA = d[1] / 10.0)
             f.id == 0x10A -> live = live.copy(acCommittedA = (d[7] / 7.0 * 10).roundToInt() / 10.0)
             f.id == 0x615 && d[1] == 1 && d.subList(4, 8).all { it == 0 } -> live = live.copy(dcTargetA = d[2])
             f.id == 0x620 && d[3] != 0 && d.subList(4, 8).all { it == 0 } -> live = live.copy(dcStationA = d[0], acSupplyA = d[1])
@@ -93,11 +96,18 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
         }
     }
 
+    /** While a snapshot's bus scan has the dongle (~25 s), 0x610 isn't streamed; keep the last session
+     *  instead of timing it out, which flipped the app to Ride and back mid-scan. */
+    /** The session the tabs last followed, so returning from a subscreen doesn't override a manual pick. */
+    var lastFollowed: Session? = null
+    var holdSession = false
+        set(v) { field = v; if (!v) sessionTime = nowSec() }
+
     fun publish() {
         val b = sessionByte
         val session = if (b == null) Session.UNKNOWN else {
             // 0x610 comes every second or so while charging, ~15 s otherwise.
-            val fresh = nowSec() - sessionTime < 20
+            val fresh = holdSession || nowSec() - sessionTime < 20
             if (!fresh) Session.NONE else when (b) { 0x02 -> Session.AC; 0x23 -> Session.DC; else -> Session.NONE }
         }
         val s = live.copy(session = session)
@@ -172,15 +182,26 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
 
     /** The last estimate made on a real bike, kept across disconnects and relaunches
      *  (pref "charge.lastEta", JSON), so the finish time is still there after the app is closed. */
-    data class SavedEta(val finishMillis: Long, val targetPct: Int, val socPct: Double, val kW: Double, val savedAtMillis: Long, val dc: Boolean, val average: Boolean = false) {
+    data class SavedEta(val finishMillis: Long, val targetPct: Int, val socPct: Double, val kW: Double, val savedAtMillis: Long, val dc: Boolean, val average: Boolean = false,
+                        /** The same estimate on the other basis, and the bike's own estimate, when there were. */
+                        val altFinishMillis: Long? = null, val altKW: Double? = null,
+                        val bikeFinishMillis: Long? = null, val bikeTarget: Int? = null) {
         fun toJson() = JSONObject().put("finish", finishMillis / 1000.0).put("target", targetPct).put("soc", socPct)
-            .put("kW", kW).put("savedAt", savedAtMillis / 1000.0).put("dc", dc).put("average", average).toString()
+            .put("kW", kW).put("savedAt", savedAtMillis / 1000.0).put("dc", dc).put("average", average)
+            .apply {
+                altFinishMillis?.let { put("altFinish", it / 1000.0) }; altKW?.let { put("altKW", it) }
+                bikeFinishMillis?.let { put("bikeFinish", it / 1000.0) }; bikeTarget?.let { put("bikeTarget", it) }
+            }.toString()
 
         companion object {
             fun fromJson(s: String): SavedEta? = runCatching {
                 val o = JSONObject(s)
                 SavedEta((o.getDouble("finish") * 1000).toLong(), o.getInt("target"), o.getDouble("soc"),
-                    o.getDouble("kW"), (o.getDouble("savedAt") * 1000).toLong(), o.getBoolean("dc"), o.optBoolean("average", false))
+                    o.getDouble("kW"), (o.getDouble("savedAt") * 1000).toLong(), o.getBoolean("dc"), o.optBoolean("average", false),
+                    if (o.has("altFinish")) (o.getDouble("altFinish") * 1000).toLong() else null,
+                    if (o.has("altKW")) o.getDouble("altKW") else null,
+                    if (o.has("bikeFinish")) (o.getDouble("bikeFinish") * 1000).toLong() else null,
+                    if (o.has("bikeTarget")) o.getInt("bikeTarget") else null)
             }.getOrNull()
         }
     }
@@ -190,17 +211,71 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
     val etaBasisPref = Prefs.string("charge.etaBasis", "current")
     var lastEta by mutableStateOf(SavedEta.fromJson(lastEtaPref.value)); private set
 
+    /** The bike's estimate this tick (minutes, target), set by AppModel before updateEta so it's saved too. */
+    var bikeNow: Pair<Int, Int>? = null
+
     private fun saveEta(e: ChargeEta, soc: Double, dc: Boolean) {
-        val finish = Math.round(e.finishMillis / 60_000.0) * 60_000L
+        fun minute(ms: Long) = Math.round(ms / 60_000.0) * 60_000L
+        val finish = minute(e.finishMillis)
+        val alt = e.altFinishMillis?.let(::minute)
+        val bike = bikeNow?.let { minute(System.currentTimeMillis() + it.first * 60_000L) }
         val old = lastEta
-        // Write when the shown finish minute, target or SOC moves, not on every tick.
-        if (old != null && old.finishMillis == finish && old.targetPct == e.targetPct && old.socPct.toInt() == soc.toInt() && old.dc == dc && old.average == e.usesAverage) return
-        val saved = SavedEta(finish, e.targetPct, soc, e.kW, System.currentTimeMillis(), dc, e.usesAverage)
+        // Write when a shown finish minute, target or SOC moves, not on every tick.
+        if (old != null && old.finishMillis == finish && old.targetPct == e.targetPct && old.socPct.toInt() == soc.toInt() && old.dc == dc &&
+            old.average == e.usesAverage && old.altFinishMillis == alt && old.bikeFinishMillis == bike) return
+        val saved = SavedEta(finish, e.targetPct, soc, e.kW, System.currentTimeMillis(), dc, e.usesAverage, alt, e.altKW, bike, bikeNow?.second)
         lastEta = saved
         lastEtaPref.value = saved.toJson()
     }
 
     fun clearLastEta() { lastEta = null; lastEtaPref.value = "" }
+
+    // The bike's own estimate, uncapped. The dash's "Estimated time left" isn't on the bus, and on AC
+    // it's capped at 9 h 59 min. It is energy ÷ input power: (target − SOC) × ~163 Wh per % ÷ power,
+    // with the wall's power (mains V × measured A) on AC and the pack's (V × A) on DC; the target is
+    // 100 % on AC, 80 % on DC. Checked against 3 dash readings with snapshots (5.2/8.4/13.7 A:
+    // 320/198/122 min vs 320/200/123) and one DC reading. Runs long above ~85 % SOC. Same as iOS.
+    val bikeEtaWhPref = Prefs.double("charge.bikeEtaWhPerPct", 163.0)
+
+    data class BikeEtaInputs(val powerKW: Double, val whPerPct: Double, val target: Int, val dc: Boolean)
+
+    fun bikeEtaInputs(signals: SignalStore): BikeEtaInputs? {
+        val wh = bikeEtaWhPref.value
+        return when (state.session) {
+            Session.AC -> {
+                val a = (state.mainsA ?: state.acCommittedA)?.takeIf { it >= 0.5 } ?: return null
+                val v = signals.value(SignalRole.MAINS_VOLTAGE)?.takeIf { it > 90 } ?: 230.0
+                BikeEtaInputs(v * a / 1000, wh, 100, false)
+            }
+            Session.DC -> {
+                val v = signals.value(SignalRole.PACK_VOLTAGE)?.takeIf { it > 100 } ?: return null
+                val a = signals.value(SignalRole.PACK_CURRENT)?.let { kotlin.math.abs(it) }?.takeIf { it >= 1 }
+                    ?: state.dcTargetA?.toDouble()?.takeIf { it >= 1 } ?: return null
+                BikeEtaInputs(v * a / 1000, wh, 80, true)
+            }
+            else -> null
+        }
+    }
+
+    /** Minutes to the dash's target as the bike would estimate them, without its 9 h 59 min cap. */
+    fun bikeEta(signals: SignalStore): Pair<Int, Int>? {
+        val soc = signals.value(SignalRole.SOC) ?: return null
+        val i = bikeEtaInputs(signals) ?: return null
+        if (Math.round(soc) >= i.target) return null
+        val hours = (i.target - Math.round(soc)) * i.whPerPct / 1000 / i.powerKW
+        return (hours * 60).roundToInt() to i.target
+    }
+
+    /** Refits Wh per % from what the dash shows now; false without a reading or a sane value. */
+    fun matchDash(minutes: Int, signals: SignalStore): Boolean {
+        val soc = signals.value(SignalRole.SOC) ?: return false
+        val i = bikeEtaInputs(signals) ?: return false
+        if (Math.round(soc) >= i.target || minutes <= 0 || (!i.dc && minutes >= 599)) return false
+        val wh = minutes / 60.0 * i.powerKW * 1000 / (i.target - Math.round(soc))
+        if (wh <= 50 || wh >= 400) return false
+        bikeEtaWhPref.value = Math.round(wh).toDouble()
+        return true
+    }
     private var etaLast = 0.0
     private var etaStepCount = 0
     private var avgEnergyKWh = 0.0
@@ -416,7 +491,7 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
     }
 
     companion object {
-        val streamIds = listOf(0x10A, 0x121, 0x610, 0x615, 0x620, 0x625)
+        val streamIds = listOf(0x10A, 0x121, 0x305, 0x610, 0x615, 0x620, 0x625)
         const val AC_FALLBACK_CEILING = 15
     }
 }

@@ -21,6 +21,7 @@ extension AppModel {
             let wasStreaming = dashboardStreaming
             snapshotFrames = [:]
             dashboardStreaming = false    // so the stream supervisor doesn't take the dongle back
+            charging.holdSession = true
             let slices = (0..<32).map { CANFilter(id: String(format: "%03X", $0 << 6), mask: "7C0") }
             var seen = Set<String>()
             do {
@@ -38,6 +39,7 @@ extension AppModel {
             }
             await elm.stopMonitor()
             if wasStreaming { try? await startDashboardStream() }
+            charging.holdSession = false
         }
         snapshotStatus = "Writing…"
         defer { snapshotStatus = nil }
@@ -84,6 +86,11 @@ extension AppModel {
             ("DC station (0x620)", s.dcStationA.map(String.init) ?? "", "A"),
             ("SOC limit (0x121)", s.socLimitPct.map(String.init) ?? "", "%"),
             ("Charge energy setting", f(ChargePlanner.chargeKWh, 1), "kWh"),
+            ("Mains current (0x305 b1)", f(s.mainsA, 1), "A"),
+            ("Wall power (mains V x A)", f(s.mainsA.flatMap { a in signals.value(for: .mainsVoltage).map { $0 * a / 1000 } }), "kW"),
+            ("Bike's estimate (uncapped)", charging.bikeEta(signals).map { "\($0.minutes) min to \($0.target) %" } ?? "", ""),
+            ("Bike estimate energy", f(charging.bikeEtaInputs(signals)?.whPerPct, 0), "Wh per %"),
+            ("Bike estimate power", f(charging.bikeEtaInputs(signals)?.powerKW), "kW"),
         ]
         if let e = charging.eta {
             rows += [("ETA basis", e.usesAverage ? "session average" : "current rate", ""),

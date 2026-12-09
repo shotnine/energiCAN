@@ -289,8 +289,10 @@ final class ELM327: ObservableObject {
         try await startMonitor(schedule: filters.map { ($0, dwell) })
     }
 
-    /// Monitors filter groups in turn, each for its own number of seconds.
-    func startMonitor(schedule: [(filter: CANFilter, dwell: Double)]) async throws {
+    /// Monitors filter groups in turn, each for its own number of seconds. `skip` is asked before
+    /// each step (by index) and can pass over it for now, which keeps the adapter on the current
+    /// filter a little longer instead.
+    func startMonitor(schedule: [(filter: CANFilter, dwell: Double)], skip: (@MainActor (Int) -> Bool)? = nil) async throws {
         guard let first = schedule.first else { return }
         rotationTask?.cancel()
         rotationTask = nil
@@ -304,6 +306,7 @@ final class ELM327: ObservableObject {
                 guard let self, !Task.isCancelled, self.mode == .monitoring else { return }
                 i = (i + 1) % schedule.count
                 if schedule[i].filter == self.currentFilter { continue }   // same group twice in a row
+                if skip?(i) == true { continue }
                 do {
                     try await self.monitorOne(schedule[i].filter)
                 } catch {

@@ -85,7 +85,7 @@ fun Root(model: AppModel, activity: MainActivity) {
         Surface(Modifier.fillMaxSize(), color = Color.Black) {
             var unitsChosen by Prefs.bool("unitsChosen", false)
             var riskAccepted by Prefs.bool("riskAccepted", false)
-            val everyLaunch by Prefs.bool("riskNoticeEveryLaunch", false)
+            val everyLaunch by Prefs.bool("riskNoticeEveryLaunch", true)
             var noticeDone by rememberSaveable { mutableStateOf(false) }
             val needsNotice = !noticeDone && (!riskAccepted || everyLaunch)
 
@@ -130,11 +130,18 @@ private fun Tabs(model: AppModel, activity: MainActivity) {
     val navs = remember { AppTab.entries.associateWith { Nav() } }
     val nav = navs.getValue(tab)
     val session = model.charging.state.session
-    LaunchedEffect(session) {
-        // Follow the bike between the Dash and Charge tabs when Charge has its own tab.
+    var followPending by remember { mutableStateOf(false) }
+    val subscreenOpen = nav.stack.isNotEmpty()
+    LaunchedEffect(session, subscreenOpen) {
+        // Follow the bike between the Dash and Charge tabs when Charge has its own tab, but not while
+        // a screen like All signals is open: that waits until it's closed.
         if (!autoCharge || AppTab.CHARGE !in AppTab.shown(tabsShown)) return@LaunchedEffect
-        if (session.charging && tabKey == AppTab.DASH.key) tabKey = AppTab.CHARGE.key
-        if (!session.charging && tabKey == AppTab.CHARGE.key) tabKey = AppTab.DASH.key
+        val wanted = if (session.charging) AppTab.CHARGE.key else AppTab.DASH.key
+        val switches = (session.charging && tabKey == AppTab.DASH.key) || (!session.charging && tabKey == AppTab.CHARGE.key)
+        if (subscreenOpen) { if (switches) followPending = true; return@LaunchedEffect }
+        if (switches && (followPending || model.charging.lastFollowed != session)) tabKey = wanted
+        followPending = false
+        model.charging.lastFollowed = session
     }
     BackHandler(enabled = nav.stack.isNotEmpty()) { nav.pop() }
     Scaffold(
@@ -174,7 +181,7 @@ Don't operate the app while riding."""
 
 @Composable
 fun RiskNotice(modifier: Modifier = Modifier, onAccept: (() -> Unit)? = null) {
-    var everyLaunch by Prefs.bool("riskNoticeEveryLaunch", false)
+    var everyLaunch by Prefs.bool("riskNoticeEveryLaunch", true)
     Column(modifier.padding(28.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
         Spacer(Modifier.height(24.dp))

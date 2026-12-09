@@ -22,6 +22,8 @@ struct ChargePlanner {
         var mode: Mode = .ac
         var socPct: Double
         var slowAtPct: Double = 80
+        /// Off: one stage straight to `finalPct`, no slow (balance-assist) stage.
+        var slowDown: Bool = true
         var finalPct: Double = 100
         /// Energy from 0 to 100 %, in kWh.
         var capacityKWh: Double
@@ -69,7 +71,7 @@ struct ChargePlanner {
     }
 
     static func plan(_ i: Input) -> Result {
-        let slowAt = min(max(i.slowAtPct, 0), i.finalPct)
+        let slowAt = i.slowDown ? min(max(i.slowAtPct, 0), i.finalPct) : i.finalPct
         let slowKW = packKW(i.slowAmps, i)
         let maxKW = packKW(i.maxAmps, i)
 
@@ -93,7 +95,7 @@ struct ChargePlanner {
             let needed = perAmp > 0 ? Int((neededKW / perAmp).rounded(.up)) : i.maxAmps + 1
             feasible = needed <= i.maxAmps
             // Never plan stage 1 below the slow current: balance assist only ever lowers it.
-            amps = min(max(needed, i.slowAmps, 1), i.maxAmps)
+            amps = min(max(needed, i.slowDown ? i.slowAmps : 1, 1), i.maxAmps)
         }
         let fastKW = packKW(amps, i)
         return Result(fastAmps: amps, fastHours: fastEnergy / fastKW, slowHours: slowHours,

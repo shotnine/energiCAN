@@ -118,6 +118,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     var blinkEdge by Prefs.bool("blinker.edge", false)
     var blinkClick by Prefs.bool("blinker.click", false)
     var clickVolume by Prefs.double("blinker.clickVolume", 0.6)
+    var clickDelay by Prefs.double("blinker.clickDelay", 0.0)
     var nagVisual by Prefs.bool("blinker.nagVisual", true)
     var nagAudio by Prefs.bool("blinker.nagAudio", false)
     var nagSeconds by Prefs.double("blinker.nagSeconds", 20.0)
@@ -283,6 +284,9 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 if (blinkClick) StepperRow("Click volume", "%.0f %%".format(clickVolume * 100),
                     { clickVolume = maxOf(0.1, clickVolume - 0.1); model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.TICK) },
                     { clickVolume = minOf(1.0, clickVolume + 0.1); model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.TICK) })
+                if (blinkClick) StepperRow("Click", if (clickDelay == 0.0) "right away" else "after %.0f s on".format(clickDelay),
+                    { clickDelay = maxOf(0.0, clickDelay - (if (clickDelay <= 10) 1 else 5)) },
+                    { clickDelay = minOf(60.0, clickDelay + (if (clickDelay < 10) 1 else 5)) })
                 StepperRow("Left on: after", "%.0f s".format(nagSeconds), { nagSeconds = maxOf(5.0, nagSeconds - 5) }, { nagSeconds = minOf(120.0, nagSeconds + 5) })
                 SwitchRow("Left on: orange arrows", nagVisual) { nagVisual = it }
                 SwitchRow("Left on: alarm sound", nagAudio) { nagAudio = it }
