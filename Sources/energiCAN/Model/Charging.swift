@@ -233,7 +233,14 @@ final class ChargeController: ObservableObject {
         var minutes: Int
         var targetPct: Int
         var kW: Double
+        /// minutes / kW use the session average (since the session started or since connecting)
+        /// rather than the current rate. The rider picks which ("charge.etaBasis").
+        var usesAverage = false
+        /// The same estimate on the other basis, when there is one.
+        var altMinutes: Int? = nil
+        var altKW: Double? = nil
         var finish: Date { Date().addingTimeInterval(Double(minutes) * 60) }
+        var altFinish: Date? { altMinutes.map { Date().addingTimeInterval(Double($0) * 60) } }
     }
 
     @Published private(set) var eta: ChargeETA?
@@ -248,6 +255,7 @@ final class ChargeController: ObservableObject {
         var kW: Double
         var savedAt: Date
         var dc: Bool
+        var average: Bool? = nil
     }
 
     static let lastEtaKey = "charge.lastEta"
@@ -257,12 +265,20 @@ final class ChargeController: ObservableObject {
     private func saveEta(_ e: ChargeETA, soc: Double, dc: Bool) {
         let finish = Date(timeIntervalSince1970: (e.finish.timeIntervalSince1970 / 60).rounded() * 60)
         // Write when the shown finish minute, target or SOC moves, not on every tick.
-        if let old = lastEta, old.finish == finish, old.targetPct == e.targetPct, Int(old.socPct) == Int(soc), old.dc == dc {
+        if let old = lastEta, old.finish == finish, old.targetPct == e.targetPct, Int(old.socPct) == Int(soc), old.dc == dc,
+           (old.average ?? false) == e.usesAverage {
             return
         }
-        let saved = SavedETA(finish: finish, targetPct: e.targetPct, socPct: soc, kW: e.kW, savedAt: Date(), dc: dc)
+        let saved = SavedETA(finish: finish, targetPct: e.targetPct, socPct: soc, kW: e.kW, savedAt: Date(), dc: dc,
+                             average: e.usesAverage)
         lastEta = saved
         if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: Self.lastEtaKey) }
+    }
+
+    private func resetAverage() {
+        avgEnergyKWh = 0
+        avgSeconds = 0
+        if avgSince != nil { avgSince = nil }
     }
 
     func clearLastEta() {
@@ -271,6 +287,10 @@ final class ChargeController: ObservableObject {
     }
     private var etaLast: TimeInterval = 0
     private var etaStepCount = 0
+    private var avgEnergyKWh = 0.0
+    private var avgSeconds = 0.0
+    /// When the session average started counting.
+    @Published private(set) var avgSince: Date?
 
     /// Called from the refresh loop. Recomputes about once a second.
     func updateEta(soc: Double?, powerKW: Double?, packVolts: Double?, mainsVolts: Double?, capacityKWh: Double) {
@@ -278,6 +298,7 @@ final class ChargeController: ObservableObject {
         guard session == .ac || session == .dc else {
             if eta != nil { eta = nil }
             etaKW = nil
+            resetAverage()
             return
         }
         let now = Date().timeIntervalSince1970
@@ -285,6 +306,11 @@ final class ChargeController: ObservableObject {
         let dt = etaLast == 0 ? 0 : now - etaLast
         etaLast = now
         if let p = powerKW.map(abs), p.isFinite {
+            if dt > 0, dt < 10 {
+                avgEnergyKWh += p * dt / 3600
+                avgSeconds += dt
+                if avgSince == nil { avgSince = Date() }
+            }
             // About 15 s of smoothing, so one noisy sample doesn't move the finish time. When the
             // power has sat more than 15 % away for 3 samples in a row (a current change), jump to it.
             if let k = etaKW, k > 0.05, abs(p - k) / k > 0.15 { etaStepCount += 1 } else { etaStepCount = 0 }
@@ -297,26 +323,36 @@ final class ChargeController: ObservableObject {
         }
         let target = (state.socLimitPct ?? 0) >= 50 ? state.socLimitPct! : 100
         guard let soc, let kw = etaKW, kw >= 0.05 else { if eta != nil { eta = nil }; return }
-        var hours: Double
-        if soc >= Double(target) {
-            hours = 0
-        } else if plan.enabled, !assistDone, soc < Double(plan.triggerPct), plan.triggerPct < target {
-            let dc = session == .dc
-            var slow = dc ? plan.dcAmps : min(plan.acAmps, acCeiling)
-            if dc, let c = dcCeiling { slow = min(slow, c) }
-            let input = ChargePlanner.Input(mode: dc ? .dc : .ac, socPct: soc, capacityKWh: capacityKWh,
-                                            mainsVolts: (mainsVolts ?? 0) > 90 ? mainsVolts! : 230,
-                                            packVolts: (packVolts ?? 0) > 100 ? packVolts! : 330,
-                                            slowAmps: slow, maxAmps: slow, availableHours: 0)
-            let slowKW = ChargePlanner.packKW(slow, input)
-            let fast = ChargePlanner.energyKWh(from: soc, to: Double(plan.triggerPct), capacity: capacityKWh) / kw
-            let rest = ChargePlanner.energyKWh(from: Double(plan.triggerPct), to: Double(target), capacity: capacityKWh)
-            hours = fast + (slowKW > 0 ? rest / slowKW : .infinity)
-        } else {
-            hours = ChargePlanner.energyKWh(from: soc, to: Double(target), capacity: capacityKWh) / kw
+        func hoursAt(_ kw: Double) -> Double {
+            if soc >= Double(target) { return 0 }
+            if plan.enabled, !assistDone, soc < Double(plan.triggerPct), plan.triggerPct < target {
+                let dc = session == .dc
+                var slow = dc ? plan.dcAmps : min(plan.acAmps, acCeiling)
+                if dc, let c = dcCeiling { slow = min(slow, c) }
+                let input = ChargePlanner.Input(mode: dc ? .dc : .ac, socPct: soc, capacityKWh: capacityKWh,
+                                                mainsVolts: (mainsVolts ?? 0) > 90 ? mainsVolts! : 230,
+                                                packVolts: (packVolts ?? 0) > 100 ? packVolts! : 330,
+                                                slowAmps: slow, maxAmps: slow, availableHours: 0)
+                let slowKW = ChargePlanner.packKW(slow, input)
+                let fast = ChargePlanner.energyKWh(from: soc, to: Double(plan.triggerPct), capacity: capacityKWh) / kw
+                let rest = ChargePlanner.energyKWh(from: Double(plan.triggerPct), to: Double(target), capacity: capacityKWh)
+                return fast + (slowKW > 0 ? rest / slowKW : .infinity)
+            }
+            return ChargePlanner.energyKWh(from: soc, to: Double(target), capacity: capacityKWh) / kw
         }
+        let hours = hoursAt(kw)
         guard hours.isFinite else { if eta != nil { eta = nil }; return }
-        let next = ChargeETA(minutes: Int((hours * 60).rounded()), targetPct: target, kW: (kw * 10).rounded() / 10)
+        // The session average needs two minutes of data before it means anything.
+        let avgKW = avgSeconds >= 120 ? avgEnergyKWh / (avgSeconds / 3600) : nil
+        let avgHours = avgKW.flatMap { $0 >= 0.05 ? hoursAt($0) : nil }.flatMap { $0.isFinite ? $0 : nil }
+        let mins = { (h: Double) in Int((h * 60).rounded()) }
+        let tenth = { (k: Double) in (k * 10).rounded() / 10 }
+        var next = ChargeETA(minutes: mins(hours), targetPct: target, kW: tenth(kw),
+                             altMinutes: avgHours.map(mins), altKW: avgKW.map(tenth))
+        if UserDefaults.standard.string(forKey: "charge.etaBasis") == "average", let avgHours, let avgKW {
+            next = ChargeETA(minutes: mins(avgHours), targetPct: target, kW: tenth(avgKW), usesAverage: true,
+                             altMinutes: mins(hours), altKW: tenth(kw))
+        }
         if next != eta { eta = next }
         if !demoMode { saveEta(next, soc: soc, dc: session == .dc) }
     }
@@ -326,6 +362,7 @@ final class ChargeController: ObservableObject {
         etaKW = nil
         etaLast = 0
         etaStepCount = 0
+        resetAverage()
         goalDone = false
         goalSince = nil
         goalStatus = nil

@@ -159,8 +159,12 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
 
     /** Time to the charge target at the smoothed charge power; with balance assist on, the part
      *  above its trigger % is timed at the slow current. Same rules as the iPhone app. */
-    data class ChargeEta(val minutes: Int, val targetPct: Int, val kW: Double) {
+    /** minutes / kW use the session average (since the session started or since connecting) when [usesAverage],
+     *  otherwise the current rate; the rider picks which (pref "charge.etaBasis"). alt* = the other basis. */
+    data class ChargeEta(val minutes: Int, val targetPct: Int, val kW: Double, val usesAverage: Boolean = false,
+                         val altMinutes: Int? = null, val altKW: Double? = null) {
         val finishMillis get() = System.currentTimeMillis() + minutes * 60_000L
+        val altFinishMillis get() = altMinutes?.let { System.currentTimeMillis() + it * 60_000L }
     }
 
     var eta by mutableStateOf<ChargeEta?>(null); private set
@@ -168,28 +172,30 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
 
     /** The last estimate made on a real bike, kept across disconnects and relaunches
      *  (pref "charge.lastEta", JSON), so the finish time is still there after the app is closed. */
-    data class SavedEta(val finishMillis: Long, val targetPct: Int, val socPct: Double, val kW: Double, val savedAtMillis: Long, val dc: Boolean) {
+    data class SavedEta(val finishMillis: Long, val targetPct: Int, val socPct: Double, val kW: Double, val savedAtMillis: Long, val dc: Boolean, val average: Boolean = false) {
         fun toJson() = JSONObject().put("finish", finishMillis / 1000.0).put("target", targetPct).put("soc", socPct)
-            .put("kW", kW).put("savedAt", savedAtMillis / 1000.0).put("dc", dc).toString()
+            .put("kW", kW).put("savedAt", savedAtMillis / 1000.0).put("dc", dc).put("average", average).toString()
 
         companion object {
             fun fromJson(s: String): SavedEta? = runCatching {
                 val o = JSONObject(s)
                 SavedEta((o.getDouble("finish") * 1000).toLong(), o.getInt("target"), o.getDouble("soc"),
-                    o.getDouble("kW"), (o.getDouble("savedAt") * 1000).toLong(), o.getBoolean("dc"))
+                    o.getDouble("kW"), (o.getDouble("savedAt") * 1000).toLong(), o.getBoolean("dc"), o.optBoolean("average", false))
             }.getOrNull()
         }
     }
 
     private val lastEtaPref = Prefs.string("charge.lastEta", "")
+    /** "current" (smoothed over ~15 s) or "average" (since the session started). */
+    val etaBasisPref = Prefs.string("charge.etaBasis", "current")
     var lastEta by mutableStateOf(SavedEta.fromJson(lastEtaPref.value)); private set
 
     private fun saveEta(e: ChargeEta, soc: Double, dc: Boolean) {
         val finish = Math.round(e.finishMillis / 60_000.0) * 60_000L
         val old = lastEta
         // Write when the shown finish minute, target or SOC moves, not on every tick.
-        if (old != null && old.finishMillis == finish && old.targetPct == e.targetPct && old.socPct.toInt() == soc.toInt() && old.dc == dc) return
-        val saved = SavedEta(finish, e.targetPct, soc, e.kW, System.currentTimeMillis(), dc)
+        if (old != null && old.finishMillis == finish && old.targetPct == e.targetPct && old.socPct.toInt() == soc.toInt() && old.dc == dc && old.average == e.usesAverage) return
+        val saved = SavedEta(finish, e.targetPct, soc, e.kW, System.currentTimeMillis(), dc, e.usesAverage)
         lastEta = saved
         lastEtaPref.value = saved.toJson()
     }
@@ -197,15 +203,25 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
     fun clearLastEta() { lastEta = null; lastEtaPref.value = "" }
     private var etaLast = 0.0
     private var etaStepCount = 0
+    private var avgEnergyKWh = 0.0
+    private var avgSeconds = 0.0
+    /** When the session average started counting (epoch ms). */
+    var avgSinceMillis by mutableStateOf<Long?>(null); private set
+
+    private fun resetAverage() { avgEnergyKWh = 0.0; avgSeconds = 0.0; if (avgSinceMillis != null) avgSinceMillis = null }
 
     fun updateEta(soc: Double?, powerKW: Double?, packVolts: Double?, mainsVolts: Double?, capacityKWh: Double) {
         val session = state.session
-        if (!session.charging) { if (eta != null) eta = null; etaKW = null; return }
+        if (!session.charging) { if (eta != null) eta = null; etaKW = null; resetAverage(); return }
         val now = nowSec()
         if (now - etaLast < 1) return
         val dt = if (etaLast == 0.0) 0.0 else now - etaLast
         etaLast = now
         powerKW?.let { kotlin.math.abs(it) }?.takeIf { it.isFinite() }?.let { p ->
+            if (dt > 0 && dt < 10) {
+                avgEnergyKWh += p * dt / 3600; avgSeconds += dt
+                if (avgSinceMillis == null) avgSinceMillis = System.currentTimeMillis()
+            }
             // About 15 s of smoothing; after 3 samples in a row more than 15 % away (a current change), jump to it.
             val k = etaKW
             etaStepCount = if (k != null && k > 0.05 && kotlin.math.abs(p - k) / k > 0.15) etaStepCount + 1 else 0
@@ -215,7 +231,7 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
         val target = state.socLimitPct?.takeIf { it >= 50 } ?: 100
         val kw = etaKW
         if (soc == null || kw == null || kw < 0.05) { if (eta != null) eta = null; return }
-        val hours = when {
+        fun hoursAt(kw: Double): Double = when {
             soc >= target -> 0.0
             plan.enabled && !assistDone && soc < plan.triggerPct && plan.triggerPct < target -> {
                 val dc = session == Session.DC
@@ -232,14 +248,23 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
             }
             else -> ChargePlanner.energyKWh(soc, target.toDouble(), capacityKWh) / kw
         }
+        val hours = hoursAt(kw)
         if (!hours.isFinite()) { if (eta != null) eta = null; return }
-        val next = ChargeEta((hours * 60).roundToInt(), target, (kw * 10).roundToInt() / 10.0)
+        // The session average needs two minutes of data before it means anything.
+        val avgKW = if (avgSeconds >= 120) avgEnergyKWh / (avgSeconds / 3600) else null
+        val avgHours = avgKW?.takeIf { it >= 0.05 }?.let { hoursAt(it) }?.takeIf { it.isFinite() }
+        fun mins(h: Double) = (h * 60).roundToInt()
+        fun tenth(k: Double) = (k * 10).roundToInt() / 10.0
+        val next = if (etaBasisPref.value == "average" && avgHours != null && avgKW != null)
+            ChargeEta(mins(avgHours), target, tenth(avgKW), usesAverage = true, altMinutes = mins(hours), altKW = tenth(kw))
+        else
+            ChargeEta(mins(hours), target, tenth(kw), altMinutes = avgHours?.let(::mins), altKW = avgKW?.let(::tenth))
         if (next != eta) eta = next
         if (!demoMode) saveEta(next, soc, session == Session.DC)
     }
 
     private fun resetAssistForNewSession() {
-        eta = null; etaKW = null; etaLast = 0.0; etaStepCount = 0
+        eta = null; etaKW = null; etaLast = 0.0; etaStepCount = 0; resetAverage()
         goalDone = false; goalSince = null; goalStatus = null
         assistDone = false; assistAttempts = 0; assistLastAttempt = 0.0
         assistStatus = if (plan.enabled) "Waiting for ${plan.triggerPct} %." else null

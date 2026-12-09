@@ -1121,7 +1121,12 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
     model.tickCount
     val s = model.charging.state
     val sig = model.signals
-    val power = model.currentPowerKW?.let { abs(it) }
+    // "battery" = pack V × A (what goes into the cells, used for the ETA);
+    // "charger" = the onboard charger's output, 0x305 V × A (AC only; includes the 12 V load).
+    var powerSource by Prefs.string("charge.powerSource", "battery")
+    val showCharger = powerSource == "charger"
+    val charger = sig.valueNamed("Charger DC voltage")?.let { v -> sig.valueNamed("Charger DC current")?.let { a -> v * a / 1000 } }
+    val power = if (showCharger) charger else model.currentPowerKW?.let { abs(it) }
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         BatteryBar(sig.value(SignalRole.SOC))
         Card {
@@ -1140,7 +1145,8 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
                 }
             }
             Row(Modifier.padding(top = 10.dp)) {
-                Stat("Power", power?.let { "%.1f kW".format(it) } ?: "–", Palette.drive)
+                Stat(if (showCharger) "Charger" else "Battery", power?.let { "%.2f kW".format(it) } ?: "–", Palette.drive,
+                    onTap = { powerSource = if (showCharger) "battery" else "charger" })
                 Stat("Current", sig.value(SignalRole.PACK_CURRENT)?.let { "%.1f A".format(abs(it)) } ?: "–")
                 Stat("Pack", sig.value(SignalRole.PACK_VOLTAGE)?.let { "%.0f V".format(it) } ?: "–")
             }
@@ -1409,9 +1415,21 @@ private fun ChargeFinishCard(model: AppModel) {
     val saved = ch.lastEta
     if (e != null) {
         model.tickCount
-        Card {
-            body("Charge finish", "${e.targetPct} % at ${time(e.finishMillis)}",
-                if (e.minutes > 0) "In ${duration(e.minutes)} at ${"%.1f".format(e.kW)} kW. Saved if you disconnect." else "At target.")
+        var basis by ch.etaBasisPref
+        val since = ch.avgSinceMillis?.let { " since ${time(it)}" } ?: ""
+        fun kw(k: Double) = "%.1f".format(k)
+        val detail = if (e.minutes <= 0) "At target." else buildString {
+            append(if (e.usesAverage) "In ${duration(e.minutes)} at the average ${kw(e.kW)} kW$since."
+                   else "In ${duration(e.minutes)} at the current ${kw(e.kW)} kW.")
+            val alt = e.altFinishMillis
+            if (alt != null && e.altKW != null) {
+                append(if (e.usesAverage) "\nAt the current ${kw(e.altKW)} kW: ${time(alt)}."
+                       else "\nAt the average ${kw(e.altKW)} kW$since: ${time(alt)}.")
+            } else if (!e.usesAverage && basis == "average") append("\nThe average is ready after 2 minutes of charging.")
+            append("\nTap to use the " + if (basis == "average") "current rate." else "average.")
+        }
+        Box(Modifier.clickable { basis = if (basis == "average") "current" else "average" }) {
+            Card { body("Charge finish", "${e.targetPct} % at ${time(e.finishMillis)}", detail) }
         }
     } else if (saved != null) {
         val past = saved.finishMillis <= now
@@ -1419,7 +1437,8 @@ private fun ChargeFinishCard(model: AppModel) {
         Box(Modifier.onHold { menu = true }) {
             Card {
                 body("Last charge estimate", "${saved.targetPct} % ${if (past) "was due" else "due"} ${time(saved.finishMillis)}",
-                    "Estimated ${time(saved.savedAtMillis)} at ${saved.socPct.toInt()} %, ${if (saved.dc) "DC" else "AC"} ${"%.1f".format(saved.kW)} kW." +
+                    "Estimated ${time(saved.savedAtMillis)} at ${saved.socPct.toInt()} %, ${if (saved.dc) "DC" else "AC"} ${"%.1f".format(saved.kW)} kW" +
+                        (if (saved.average) " (session average)." else ".") +
                         if (past) "" else " About ${duration(((saved.finishMillis - now) / 60_000).toInt())} left.")
             }
             DropdownMenu(menu, { menu = false }) {

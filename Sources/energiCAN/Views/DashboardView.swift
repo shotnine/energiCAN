@@ -317,7 +317,7 @@ private struct Stat: View {
     var body: some View {
         if let onTap {
             content.contentShape(Rectangle()).onTapGesture(perform: onTap)
-                .accessibilityAddTraits(.isButton).accessibilityHint("Switches units")
+                .accessibilityAddTraits(.isButton).accessibilityHint("Switches what it shows")
         } else {
             content
         }
@@ -1374,9 +1374,19 @@ private struct ChargeDash: View {
     @EnvironmentObject var signals: SignalStore
     @EnvironmentObject var charging: ChargeController
 
+    /// "battery" = pack V × A (what goes into the cells, used for the ETA);
+    /// "charger" = the onboard charger's output, 0x305 V × A (AC only; includes the 12 V load).
+    @AppStorage("charge.powerSource") private var powerSource = "battery"
+
     var body: some View {
         let s = charging.state
-        let power = model.currentPowerKW.map { abs($0) }
+        let battery = model.currentPowerKW.map { abs($0) }
+        let charger: Double? = {
+            guard let v = signals.value(named: "Charger DC voltage"), let a = signals.value(named: "Charger DC current") else { return nil }
+            return v * a / 1000
+        }()
+        let showCharger = powerSource == "charger"
+        let power = showCharger ? charger : battery
         VStack(spacing: 22) {
             BatteryBar(soc: signals.value(for: .soc))
             VStack(spacing: 10) {
@@ -1396,7 +1406,8 @@ private struct ChargeDash: View {
                     .foregroundStyle(present && s.inletLocked != true ? Palette.drive : Palette.dim)
                 }
                 HStack {
-                    Stat(title: "Power", value: power.map { String(format: "%.1f kW", $0) } ?? "–", color: Palette.drive)
+                    Stat(title: showCharger ? "Charger" : "Battery", value: power.map { String(format: "%.2f kW", $0) } ?? "–",
+                         color: Palette.drive) { powerSource = showCharger ? "battery" : "charger" }
                     Stat(title: "Current", value: signals.value(for: .packCurrent).map { String(format: "%.1f A", abs($0)) } ?? "–")
                     Stat(title: "Pack", value: signals.value(for: .packVoltage).map { String(format: "%.0f V", $0) } ?? "–")
                 }
@@ -1430,6 +1441,8 @@ private struct ChargeDash: View {
 /// (kept across disconnects and relaunches; hold to clear it).
 private struct ChargeFinishCard: View {
     @EnvironmentObject var charging: ChargeController
+    /// "current" (smoothed over ~15 s) or "average" (since the session started).
+    @AppStorage("charge.etaBasis") private var etaBasis = "current"
 
     var body: some View {
         TimelineView(.everyMinute) { _ in content }
@@ -1439,18 +1452,38 @@ private struct ChargeFinishCard: View {
         if let e = charging.eta {
             card(icon: "clock", title: "Charge finish",
                  value: "\(e.targetPct) % at \(Self.time(e.finish))",
-                 detail: e.minutes > 0 ? "In \(Self.duration(e.minutes)) at \(String(format: "%.1f", e.kW)) kW. Saved if you disconnect."
-                                       : "At target.")
+                 detail: liveDetail(e))
+                .contentShape(Rectangle())
+                .onTapGesture { etaBasis = etaBasis == "average" ? "current" : "average" }
+                .accessibilityAddTraits(.isButton)
         } else if let s = charging.lastEta {
             let past = s.finish <= Date()
             card(icon: "clock.arrow.circlepath", title: "Last charge estimate",
                  value: "\(s.targetPct) % \(past ? "was due" : "due") \(Self.time(s.finish))",
-                 detail: "Estimated \(Self.time(s.savedAt)) at \(Int(s.socPct)) %, \(s.dc ? "DC" : "AC") \(String(format: "%.1f", s.kW)) kW."
+                 detail: "Estimated \(Self.time(s.savedAt)) at \(Int(s.socPct)) %, \(s.dc ? "DC" : "AC") \(String(format: "%.1f", s.kW)) kW"
+                         + (s.average == true ? " (session average)." : ".")
                          + (past ? "" : " About \(Self.duration(Int(s.finish.timeIntervalSinceNow / 60))) left."))
                 .contextMenu {
                     Button("Clear", systemImage: "trash", role: .destructive) { charging.clearLastEta() }
                 }
         }
+    }
+
+    private func liveDetail(_ e: ChargeController.ChargeETA) -> String {
+        guard e.minutes > 0 else { return "At target." }
+        let since = charging.avgSince.map { " since \(Self.time($0))" } ?? ""
+        let kw = { (k: Double) in String(format: "%.1f", k) }
+        var detail = e.usesAverage
+            ? "In \(Self.duration(e.minutes)) at the average \(kw(e.kW)) kW\(since)."
+            : "In \(Self.duration(e.minutes)) at the current \(kw(e.kW)) kW."
+        if let altFinish = e.altFinish, let altKW = e.altKW {
+            detail += e.usesAverage
+                ? "\nAt the current \(kw(altKW)) kW: \(Self.time(altFinish))."
+                : "\nAt the average \(kw(altKW)) kW\(since): \(Self.time(altFinish))."
+        } else if !e.usesAverage, etaBasis == "average" {
+            detail += "\nThe average is ready after 2 minutes of charging."
+        }
+        return detail + "\nTap to use the " + (etaBasis == "average" ? "current rate." : "average.")
     }
 
     private func card(icon: String, title: String, value: String, detail: String) -> some View {

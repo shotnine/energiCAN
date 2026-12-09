@@ -370,7 +370,7 @@ class AppModel(context: Context) {
         val heroRoles = if (chargingNow) setOf(SignalRole.SOC, SignalRole.POWER, SignalRole.PACK_VOLTAGE, SignalRole.PACK_CURRENT)
         else setOf(SignalRole.SOC, SignalRole.POWER, SignalRole.PACK_VOLTAGE, SignalRole.PACK_CURRENT, SignalRole.SPEED)
         val heroIds = signals.signals.filter { it.role in heroRoles }.mapNotNull { it.numericId }.toMutableSet()
-        heroIds += if (chargingNow) listOf(0x610, 0x615, 0x10A) else listOf(0x109, 0x102, 0x101)
+        heroIds += if (chargingNow) listOf(0x610, 0x615, 0x10A, 0x305) else listOf(0x109, 0x102, 0x101)
         val hero = groups.filter { g -> heroIds.any { g.passes(it) } }
         val other = groups.filter { g -> heroIds.none { g.passes(it) } }
         val schedule = if (other.isEmpty() || hero.isEmpty()) groups else other.flatMap { hero + it }

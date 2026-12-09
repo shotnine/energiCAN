@@ -469,7 +469,7 @@ final class AppModel: ObservableObject {
             ? [.soc, .power, .packVoltage, .packCurrent]
             : [.soc, .power, .packVoltage, .packCurrent, .speed]
         var heroIDs = Set(signals.signals.filter { heroRoles.contains($0.role) }.compactMap(\.numericID))
-        if chargingNow { heroIDs.formUnion([0x610, 0x615, 0x10A]) } else { heroIDs.formUnion([0x109, 0x102, 0x101]) }
+        if chargingNow { heroIDs.formUnion([0x610, 0x615, 0x10A, 0x305]) } else { heroIDs.formUnion([0x109, 0x102, 0x101]) }
         let hero = groups.filter { g in heroIDs.contains { g.passes($0) } }
         let other = groups.filter { g in !heroIDs.contains { g.passes($0) } }
         var schedule: [CANFilter] = []
