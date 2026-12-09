@@ -240,7 +240,7 @@ class AppModel(context: Context) {
             }
         }
         charging.updateEta(signals.value(SignalRole.SOC), currentPowerKW, signals.value(SignalRole.PACK_VOLTAGE),
-            signals.value(SignalRole.MAINS_VOLTAGE), Prefs.double("planner.capacity", 21.5).value)
+            signals.value(SignalRole.MAINS_VOLTAGE), ChargePlanner.chargeKWh)
         liveNote.update(this)
         trip.tick(signals.value(SignalRole.ODOMETER), currentPowerKW, currentSpeedKmh, signals.value(SignalRole.SOC), charging.state.session.charging, 0.2)
         if (demo == null && nowSec() - lastTripSave > 15) saveTrip()
@@ -404,6 +404,19 @@ class AppModel(context: Context) {
     suspend fun stopStreaming() {
         dashboardStreaming = false
         elm.stopMonitor()
+    }
+
+    /** "Exit energiCAN": stop streaming and any demo, drop the dongle, remove the ongoing
+     *  notification, close the app. The dongle is released first so the bike isn't left mid-command. */
+    suspend fun quit(activity: android.app.Activity) {
+        stopDemo()
+        if (dashboardStreaming || elm.isMonitoring) stopStreaming()
+        transport.disconnect()
+        liveNote.end()
+        Notifier.endLive()
+        activity.finishAndRemoveTask()
+        kotlinx.coroutines.delay(300)
+        android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     /** Sets the bike clock: phone time (UTC or local) plus the rider's offset in minutes. */

@@ -13,6 +13,10 @@ path = os.path.join(here, "source.json")
 
 version, build, ipa, notes_file = sys.argv[1:5]
 notes = open(notes_file).read().strip()
+# Shown in AltStore's update prompt, so free-account users see it every time.
+WIDGET_NOTE = ("Free Apple ID: when asked about app extensions, remove them unless you have a spare app ID. "
+               "The extension is only the Lock Screen Live Activity.")
+version_notes = notes + "\n\n" + WIDGET_NOTE if notes else WIDGET_NOTE
 src = json.load(open(path))
 app = src["apps"][0]
 app["versions"] = [v for v in app["versions"] if v["version"] != version]
@@ -20,7 +24,7 @@ app["versions"].insert(0, {
     "version": version,
     "buildVersion": build,
     "date": datetime.date.today().isoformat(),
-    "localizedDescription": notes,
+    "localizedDescription": version_notes,
     "downloadURL": f"https://github.com/{REPO}/releases/download/v{version}/energiCAN-{version}.ipa",
     "size": os.path.getsize(ipa),
     "minOSVersion": "17.0",

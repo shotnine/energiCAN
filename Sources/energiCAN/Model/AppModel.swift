@@ -62,6 +62,12 @@ final class AppModel: ObservableObject {
             .autoconnect()
             .sink { [unowned self] _ in self.tick() }
 
+        // A Live Activity from an earlier run can outlive the app: clear it, and end ours if iOS
+        // terminates the app (for example when it's swiped away while connected in the background).
+        liveActivity.endAllNow()
+        forwarders.append(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)
+            .sink { [unowned self] _ in self.liveActivity.endAllNow() })
+
         // Re-publish child changes so views observing AppModel refresh.
         for child in [transport.objectWillChange, elm.objectWillChange] {
             forwarders.append(child.sink { [unowned self] _ in self.objectWillChange.send() })
@@ -282,7 +288,7 @@ final class AppModel: ObservableObject {
         }
         charging.updateEta(soc: signals.value(for: .soc), powerKW: currentPowerKW,
                            packVolts: signals.value(for: .packVoltage), mainsVolts: signals.value(for: .mainsVoltage),
-                           capacityKWh: UserDefaults.standard.object(forKey: "planner.capacity") as? Double ?? 21.5)
+                           capacityKWh: ChargePlanner.chargeKWh)
         liveActivity.update(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc
@@ -518,6 +524,17 @@ final class AppModel: ObservableObject {
     func resetPeaks() {
         peakPowerKW = 0
         peakRegenKW = 0
+    }
+
+    /// "Exit energiCAN": stop streaming and any demo, drop the dongle, end the Live Activity, quit.
+    /// The dongle is released first so the bike isn't left mid-command.
+    func quit() async {
+        stopDemo()
+        if dashboardStreaming || elm.isMonitoring { await stopStreaming() }
+        transport.disconnect()
+        liveActivity.endAllNow()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        exit(0)
     }
 
     func stopStreaming() async {

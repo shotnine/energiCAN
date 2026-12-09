@@ -33,7 +33,11 @@ class MainActivity : ComponentActivity() {
         Prefs.init(applicationContext)
         Notifier.init(applicationContext)
         Notifier.askPermission = { if (Build.VERSION.SDK_INT >= 33 && !Notifier.allowed) requestNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        if (!isModelReady()) Graph.model = AppModel(applicationContext)
+        if (!isModelReady()) {
+            // A new process: an ongoing notification left by an earlier run is stale, clear it.
+            Notifier.endLive()
+            Graph.model = AppModel(applicationContext)
+        }
         enableEdgeToEdge()
         refreshPermissions()
         setContent { Root(Graph.model, this) }

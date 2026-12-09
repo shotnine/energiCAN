@@ -6,6 +6,7 @@ private struct PlannerSettings {
     @AppStorage("planner.final") var finalPct = 100
     @AppStorage("planner.balance") var addBalanceHour = true
     @AppStorage("planner.capacity") var capacityKWh = 21.5
+    @AppStorage(ChargePlanner.chargeEnergyKey) var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage("planner.mains") var mainsVolts = 230.0
     @AppStorage("planner.mode") var modeRaw = ChargePlanner.Mode.ac.rawValue
 }
@@ -23,7 +24,7 @@ private func plannerInput(
         socPct: soc,
         slowAtPct: Double(charging.plan.triggerPct),
         finalPct: Double(settings.finalPct),
-        capacityKWh: settings.capacityKWh,
+        capacityKWh: settings.chargeKWh,
         mainsVolts: signals.value(for: .mainsVoltage).flatMap { $0 > 80 ? $0 : nil } ?? settings.mainsVolts,
         packVolts: signals.value(for: .packVoltage) ?? 330,
         slowAmps: mode == .ac ? charging.plan.acAmps : charging.plan.dcAmps,
@@ -84,6 +85,7 @@ struct ChargePlannerView: View {
     @AppStorage("planner.final") private var finalPct = 100
     @AppStorage("planner.balance") private var addBalanceHour = true
     @AppStorage("planner.capacity") private var capacityKWh = 21.5
+    @AppStorage(ChargePlanner.chargeEnergyKey) private var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage("planner.mains") private var mainsVolts = 230.0
     @AppStorage("planner.mode") private var modeRaw = ChargePlanner.Mode.ac.rawValue
     @State private var confirmApply = false
@@ -138,6 +140,9 @@ struct ChargePlannerView: View {
                         capacityKWh = (est * 2).rounded() / 2
                     }
                 }
+                Stepper(value: $chargeKWh, in: 5...40, step: 0.1) {
+                    LabeledContent("Charge energy (0–100 %)", value: String(format: "%.1f kWh", chargeKWh))
+                }
                 if (input?.mode ?? .ac) == .ac {
                     if let v = signals.value(for: .mainsVoltage), v > 80 {
                         LabeledContent("Mains voltage", value: String(format: "%.0f V (measured)", v))
@@ -150,7 +155,7 @@ struct ChargePlannerView: View {
             } header: {
                 Text("Battery and supply")
             } footer: {
-                Text("AC current is measured at the wall (about 90 % reaches the pack); DC current is measured at the pack. Real charging slows a little near 100 %, so leave some margin.")
+                Text("Battery capacity is used for range. Charge energy is what a full 0–100 % charge puts into the pack, about 19.9 kWh measured on real charges; it sets the charge time here and on the Charge screen. AC current is measured at the wall (about 90 % reaches the pack); DC current is measured at the pack. Real charging slows a little near 100 %, so leave some margin.")
             }
 
             if let input, let r = result {

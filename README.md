@@ -56,6 +56,12 @@ https://raw.githubusercontent.com/shotnine/energiCAN/main/altstore/source.json
 
 In AltStore or SideStore: **Browse → Sources → +**, paste the URL above.
 
+> [!NOTE]
+> **Free Apple ID:** the Lock Screen Live Activity is a widget extension and uses a second of your
+> 3 app IDs. When AltStore or SideStore asks about app extensions during install, choose to remove
+> them unless you have a spare app ID. Everything else works without it. Every release also has an
+> `energiCAN-<version>-no-widget.ipa` with the extension already removed.
+
 **iPhone, other sideloading:** download the latest `.ipa` from [Releases](../../releases) and
 sideload it (for example with [xtool](https://github.com/xtool-org/xtool) or Sideloadly). With a
 free Apple ID the app must be re-signed every 7 days.

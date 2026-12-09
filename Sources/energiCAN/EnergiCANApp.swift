@@ -302,6 +302,11 @@ struct ConnectSheet: View {
                     }
                 }
                 Section {
+                    ExitAppButton()
+                } footer: {
+                    Text("Disconnects, ends the Lock Screen Live Activity and closes the app.")
+                }
+                Section {
                     ForEach(transport.discovered) { d in
                         Button {
                             transport.connect(d.id)
@@ -386,4 +391,21 @@ enum Units {
 
 extension Array where Element == UInt8 {
     var hexString: String { map { String(format: "%02X", $0) }.joined(separator: " ") }
+}
+
+/// Quits the app after a confirmation: disconnects, ends the Live Activity, exits.
+struct ExitAppButton: View {
+    @EnvironmentObject var model: AppModel
+    @State private var confirm = false
+
+    var body: some View {
+        Button(role: .destructive) { confirm = true } label: {
+            Label("Exit energiCAN", systemImage: "power")
+        }
+        .confirmationDialog("Exit energiCAN?", isPresented: $confirm, titleVisibility: .visible) {
+            Button("Exit", role: .destructive) { Task { await model.quit() } }
+        } message: {
+            Text("This disconnects from the bike and ends the Live Activity. Charging on the bike isn't affected.")
+        }
+    }
 }

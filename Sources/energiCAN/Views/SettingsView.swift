@@ -414,6 +414,11 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 }
+                Section {
+                    ExitAppButton()
+                } footer: {
+                    Text("Disconnects, ends the Lock Screen Live Activity and closes the app.")
+                }
             }
             .navigationTitle("Settings")
             .alert(item: $pendingAck) { a in

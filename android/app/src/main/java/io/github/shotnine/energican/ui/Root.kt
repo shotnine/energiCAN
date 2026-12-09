@@ -276,6 +276,7 @@ private fun ConnectSheet(model: AppModel, onClose: () -> Unit) {
                     ActionRow("Disconnect", color = Palette.hot) { t.disconnect() }
                 }
             }
+            Group("Exit", footer = "Disconnects, removes the ongoing notification and closes the app.") { ExitAppRow(model) }
             Group("Nearby devices", footer = "Turn the ignition on so the dongle is powered. Don't pair it in Android's Bluetooth settings; connect from here.") {
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {
                     items(t.discovered, key = { it.address }) { d ->

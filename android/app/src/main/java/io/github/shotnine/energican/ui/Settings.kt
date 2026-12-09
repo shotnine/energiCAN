@@ -362,6 +362,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 val info = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }
                 ValueRow("Version", "${info.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info)})")
             }
+            Group("Exit", "Disconnects, removes the ongoing notification and closes the app.") { ExitAppRow(model) }
         }
     }
     pendingAck?.let { a ->

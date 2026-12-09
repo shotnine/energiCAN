@@ -1,5 +1,8 @@
 package io.github.shotnine.energican.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -201,3 +204,18 @@ fun shareFile(context: Context, file: File, mime: String = "text/plain") {
 
 fun f0(v: Double) = "%.0f".format(v)
 fun f1(v: Double) = "%.1f".format(v)
+
+/** Quits the app after a confirmation: disconnects, removes the ongoing notification, closes. */
+@Composable
+fun ExitAppRow(model: io.github.shotnine.energican.model.AppModel) {
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    var confirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    ActionRow("Exit energiCAN", color = Palette.hot) { confirm = true }
+    if (confirm && activity != null) {
+        Confirm("Exit energiCAN?", "This disconnects from the bike and removes the ongoing notification. Charging on the bike isn't affected.",
+            "Exit", destructive = true, onDismiss = { confirm = false }) {
+            confirm = false
+            model.scope.launch { model.quit(activity) }
+        }
+    }
+}

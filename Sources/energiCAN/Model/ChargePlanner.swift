@@ -6,6 +6,16 @@ import Foundation
 ///   optional extra time at the end for the BMS to balance.
 /// Pure arithmetic, no I/O.
 struct ChargePlanner {
+    /// Energy into the pack per 0–100 % while charging, used by the charge ETA and the planner.
+    /// About 199 Wh per SOC point was measured across real AC and DC charges (cool-eva's notes),
+    /// which matches the dash's own estimate. The 21.5 kWh nameplate is gross and makes the
+    /// ETA ~8 % long; the bike's residual-energy figure is discharge-side and makes it short.
+    static let chargeEnergyKey = "charge.kWhFull"
+    static let defaultChargeKWh = 19.9
+    static var chargeKWh: Double {
+        UserDefaults.standard.object(forKey: chargeEnergyKey) as? Double ?? defaultChargeKWh
+    }
+
     enum Mode: String, Codable, CaseIterable { case ac, dc }
 
     struct Input: Equatable {

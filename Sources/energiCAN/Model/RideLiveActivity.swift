@@ -100,4 +100,22 @@ final class RideLiveActivity {
         Task { await a.end(nil, dismissalPolicy: .immediate) }
         #endif
     }
+
+    /// Ends every energiCAN Live Activity, including ones left by an earlier run of the app,
+    /// and waits (up to 2 s) until they're gone. Used when quitting, when iOS terminates the
+    /// app (swiped away while connected) and at launch to clear leftovers.
+    func endAllNow() {
+        #if canImport(ActivityKit)
+        activity = nil
+        lastState = nil
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            for a in Activity<RideActivityAttributes>.activities {
+                await a.end(nil, dismissalPolicy: .immediate)
+            }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 2)
+        #endif
+    }
 }

@@ -180,6 +180,13 @@ object BikeClock {
 
 /** How to finish a charge by a deadline: fast stage → slow stage → optional balance time. */
 object ChargePlanner {
+    /** Energy into the pack per 0–100 % while charging, used by the charge ETA and the planner. About 199 Wh
+     *  per SOC point was measured on real AC and DC charges (cool-eva's notes) and matches the dash's estimate.
+     *  The 21.5 kWh nameplate is gross (ETA ~8 % long); residual energy is discharge-side (too short). */
+    const val CHARGE_ENERGY_KEY = "charge.kWhFull"
+    const val DEFAULT_CHARGE_KWH = 19.9
+    val chargeKWh get() = Prefs.double(CHARGE_ENERGY_KEY, DEFAULT_CHARGE_KWH).value
+
     enum class Mode { AC, DC }
 
     data class Input(
