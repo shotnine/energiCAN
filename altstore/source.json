@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.19",
+          "buildVersion": "39",
+          "date": "2026-12-08",
+          "localizedDescription": "- Exit energiCAN button (connect sheet and bottom of Settings): disconnects, ends the Live Activity and closes the app. A Live Activity left behind when the app is swiped away is now cleared.\n- Charge ETA and planner use the energy a charge really takes, about 19.9 kWh for 0–100 % (adjustable in the planner as \"Charge energy\"), so the finish time now lines up with the dash. Battery capacity is still used for range.\n\nFree Apple ID: when asked about app extensions, remove them unless you have a spare app ID. The extension is only the Lock Screen Live Activity.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.19/energiCAN-1.0.19.ipa",
+          "size": 5991385,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.18",
           "buildVersion": "38",
           "date": "2026-12-08",
@@ -113,6 +122,16 @@
     }
   ],
   "news": [
+    {
+      "title": "energiCAN 1.0.19",
+      "identifier": "release-1.0.19",
+      "caption": "Exit energiCAN button (connect sheet and bottom of Settings): disconnects, ends the Live Activity and closes the app. A ",
+      "date": "2026-12-08",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.19"
+    },
     {
       "title": "energiCAN 1.0.18",
       "identifier": "release-1.0.18",
