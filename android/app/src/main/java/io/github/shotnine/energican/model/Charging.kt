@@ -196,6 +196,7 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
 
     fun clearLastEta() { lastEta = null; lastEtaPref.value = "" }
     private var etaLast = 0.0
+    private var etaStepCount = 0
 
     fun updateEta(soc: Double?, powerKW: Double?, packVolts: Double?, mainsVolts: Double?, capacityKWh: Double) {
         val session = state.session
@@ -205,7 +206,11 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
         val dt = if (etaLast == 0.0) 0.0 else now - etaLast
         etaLast = now
         powerKW?.let { kotlin.math.abs(it) }?.takeIf { it.isFinite() }?.let { p ->
-            etaKW = etaKW?.let { it + (dt / (60 + dt)) * (p - it) } ?: p   // about a minute of smoothing
+            // About 15 s of smoothing; after 3 samples in a row more than 15 % away (a current change), jump to it.
+            val k = etaKW
+            etaStepCount = if (k != null && k > 0.05 && kotlin.math.abs(p - k) / k > 0.15) etaStepCount + 1 else 0
+            if (etaStepCount >= 3) { etaKW = p; etaStepCount = 0 }
+            else etaKW = etaKW?.let { it + (dt / (15 + dt)) * (p - it) } ?: p
         }
         val target = state.socLimitPct?.takeIf { it >= 50 } ?: 100
         val kw = etaKW
@@ -234,7 +239,7 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
     }
 
     private fun resetAssistForNewSession() {
-        eta = null; etaKW = null; etaLast = 0.0
+        eta = null; etaKW = null; etaLast = 0.0; etaStepCount = 0
         goalDone = false; goalSince = null; goalStatus = null
         assistDone = false; assistAttempts = 0; assistLastAttempt = 0.0
         assistStatus = if (plan.enabled) "Waiting for ${plan.triggerPct} %." else null

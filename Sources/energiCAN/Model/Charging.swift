@@ -270,6 +270,7 @@ final class ChargeController: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.lastEtaKey)
     }
     private var etaLast: TimeInterval = 0
+    private var etaStepCount = 0
 
     /// Called from the refresh loop. Recomputes about once a second.
     func updateEta(soc: Double?, powerKW: Double?, packVolts: Double?, mainsVolts: Double?, capacityKWh: Double) {
@@ -284,8 +285,15 @@ final class ChargeController: ObservableObject {
         let dt = etaLast == 0 ? 0 : now - etaLast
         etaLast = now
         if let p = powerKW.map(abs), p.isFinite {
-            // About a minute of smoothing, so one noisy sample doesn't move the finish time.
-            etaKW = etaKW.map { $0 + (dt / (60 + dt)) * (p - $0) } ?? p
+            // About 15 s of smoothing, so one noisy sample doesn't move the finish time. When the
+            // power has sat more than 15 % away for 3 samples in a row (a current change), jump to it.
+            if let k = etaKW, k > 0.05, abs(p - k) / k > 0.15 { etaStepCount += 1 } else { etaStepCount = 0 }
+            if etaStepCount >= 3 {
+                etaKW = p
+                etaStepCount = 0
+            } else {
+                etaKW = etaKW.map { $0 + (dt / (15 + dt)) * (p - $0) } ?? p
+            }
         }
         let target = (state.socLimitPct ?? 0) >= 50 ? state.socLimitPct! : 100
         guard let soc, let kw = etaKW, kw >= 0.05 else { if eta != nil { eta = nil }; return }
@@ -317,6 +325,7 @@ final class ChargeController: ObservableObject {
         eta = nil
         etaKW = nil
         etaLast = 0
+        etaStepCount = 0
         goalDone = false
         goalSince = nil
         goalStatus = nil
