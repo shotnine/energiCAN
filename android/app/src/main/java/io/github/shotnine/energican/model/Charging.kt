@@ -165,6 +165,36 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
 
     var eta by mutableStateOf<ChargeEta?>(null); private set
     private var etaKW: Double? = null
+
+    /** The last estimate made on a real bike, kept across disconnects and relaunches
+     *  (pref "charge.lastEta", JSON), so the finish time is still there after the app is closed. */
+    data class SavedEta(val finishMillis: Long, val targetPct: Int, val socPct: Double, val kW: Double, val savedAtMillis: Long, val dc: Boolean) {
+        fun toJson() = JSONObject().put("finish", finishMillis / 1000.0).put("target", targetPct).put("soc", socPct)
+            .put("kW", kW).put("savedAt", savedAtMillis / 1000.0).put("dc", dc).toString()
+
+        companion object {
+            fun fromJson(s: String): SavedEta? = runCatching {
+                val o = JSONObject(s)
+                SavedEta((o.getDouble("finish") * 1000).toLong(), o.getInt("target"), o.getDouble("soc"),
+                    o.getDouble("kW"), (o.getDouble("savedAt") * 1000).toLong(), o.getBoolean("dc"))
+            }.getOrNull()
+        }
+    }
+
+    private val lastEtaPref = Prefs.string("charge.lastEta", "")
+    var lastEta by mutableStateOf(SavedEta.fromJson(lastEtaPref.value)); private set
+
+    private fun saveEta(e: ChargeEta, soc: Double, dc: Boolean) {
+        val finish = Math.round(e.finishMillis / 60_000.0) * 60_000L
+        val old = lastEta
+        // Write when the shown finish minute, target or SOC moves, not on every tick.
+        if (old != null && old.finishMillis == finish && old.targetPct == e.targetPct && old.socPct.toInt() == soc.toInt() && old.dc == dc) return
+        val saved = SavedEta(finish, e.targetPct, soc, e.kW, System.currentTimeMillis(), dc)
+        lastEta = saved
+        lastEtaPref.value = saved.toJson()
+    }
+
+    fun clearLastEta() { lastEta = null; lastEtaPref.value = "" }
     private var etaLast = 0.0
 
     fun updateEta(soc: Double?, powerKW: Double?, packVolts: Double?, mainsVolts: Double?, capacityKWh: Double) {
@@ -200,6 +230,7 @@ class ChargeController(private val context: Context, private val elm: Elm327) {
         if (!hours.isFinite()) { if (eta != null) eta = null; return }
         val next = ChargeEta((hours * 60).roundToInt(), target, (kw * 10).roundToInt() / 10.0)
         if (next != eta) eta = next
+        if (!demoMode) saveEta(next, soc, session == Session.DC)
     }
 
     private fun resetAssistForNewSession() {

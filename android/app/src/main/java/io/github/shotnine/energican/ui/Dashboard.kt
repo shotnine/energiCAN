@@ -1145,6 +1145,7 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
                 Stat("Pack", sig.value(SignalRole.PACK_VOLTAGE)?.let { "%.0f V".format(it) } ?: "–")
             }
         }
+        ChargeFinishCard(model)
         PlannerCard(model) { nav.push("planner") }
         if (model.charging.controlsAvailable) {
             ChargeControls(model)
@@ -1379,6 +1380,51 @@ private fun EmptyMapCard(model: AppModel) {
             OutlinedButton({ scope.launch { model.startDemo(DemoBus.Scenario.RIDING) } }, Modifier.fillMaxWidth()) { Text("Try the demo (no dongle needed)") }
             Footnote("Battery, cells, energy, speed, temperatures and charging, decoded by the cool-eva project on a 2021 Eva Ribelle. Check each value against your dash, then mark it verified.")
             error?.let { Footnote(it, color = Palette.high) }
+        }
+    }
+}
+
+/** Estimated charge finish: live while charging, otherwise the last saved estimate
+ *  (kept across disconnects and relaunches; hold to clear it). */
+@Composable
+private fun ChargeFinishCard(model: AppModel) {
+    val ch = model.charging
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); now = System.currentTimeMillis() } }
+    fun time(ms: Long): String {
+        val t = DateFormat.getTimeInstance(DateFormat.SHORT).format(java.util.Date(ms))
+        val today = android.text.format.DateUtils.isToday(ms)
+        return if (today) t else java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(java.util.Date(ms)) + " " + t
+    }
+    fun duration(minutes: Int): String { val m = maxOf(0, minutes); return if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min" }
+    @Composable
+    fun body(title: String, value: String, detail: String) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Schedule, null); Spacer(Modifier.width(8.dp)); Text(title, fontWeight = FontWeight.SemiBold)
+        }
+        Text(value, color = Palette.drive, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+        Footnote(detail, modifier = Modifier.padding(top = 4.dp))
+    }
+    val e = ch.eta
+    val saved = ch.lastEta
+    if (e != null) {
+        model.tickCount
+        Card {
+            body("Charge finish", "${e.targetPct} % at ${time(e.finishMillis)}",
+                if (e.minutes > 0) "In ${duration(e.minutes)} at ${"%.1f".format(e.kW)} kW. Saved if you disconnect." else "At target.")
+        }
+    } else if (saved != null) {
+        val past = saved.finishMillis <= now
+        var menu by remember { mutableStateOf(false) }
+        Box(Modifier.onHold { menu = true }) {
+            Card {
+                body("Last charge estimate", "${saved.targetPct} % ${if (past) "was due" else "due"} ${time(saved.finishMillis)}",
+                    "Estimated ${time(saved.savedAtMillis)} at ${saved.socPct.toInt()} %, ${if (saved.dc) "DC" else "AC"} ${"%.1f".format(saved.kW)} kW." +
+                        if (past) "" else " About ${duration(((saved.finishMillis - now) / 60_000).toInt())} left.")
+            }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text("Clear") }, onClick = { menu = false; ch.clearLastEta() })
+            }
         }
     }
 }

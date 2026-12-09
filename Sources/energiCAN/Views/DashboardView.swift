@@ -1404,6 +1404,7 @@ private struct ChargeDash: View {
             .padding()
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
 
+            ChargeFinishCard()
             PlannerCard()
             if charging.controlsAvailable {
                 ChargeControls()
@@ -1422,6 +1423,56 @@ private struct ChargeDash: View {
             CellPanel()
             RangeRow()
         }
+    }
+}
+
+/// Estimated charge finish: live while charging, otherwise the last saved estimate
+/// (kept across disconnects and relaunches; hold to clear it).
+private struct ChargeFinishCard: View {
+    @EnvironmentObject var charging: ChargeController
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in content }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let e = charging.eta {
+            card(icon: "clock", title: "Charge finish",
+                 value: "\(e.targetPct) % at \(Self.time(e.finish))",
+                 detail: e.minutes > 0 ? "In \(Self.duration(e.minutes)) at \(String(format: "%.1f", e.kW)) kW. Saved if you disconnect."
+                                       : "At target.")
+        } else if let s = charging.lastEta {
+            let past = s.finish <= Date()
+            card(icon: "clock.arrow.circlepath", title: "Last charge estimate",
+                 value: "\(s.targetPct) % \(past ? "was due" : "due") \(Self.time(s.finish))",
+                 detail: "Estimated \(Self.time(s.savedAt)) at \(Int(s.socPct)) %, \(s.dc ? "DC" : "AC") \(String(format: "%.1f", s.kW)) kW."
+                         + (past ? "" : " About \(Self.duration(Int(s.finish.timeIntervalSinceNow / 60))) left."))
+                .contextMenu {
+                    Button("Clear", systemImage: "trash", role: .destructive) { charging.clearLastEta() }
+                }
+        }
+    }
+
+    private func card(icon: String, title: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon).font(.headline)
+            Text(value).font(.title2.weight(.semibold).monospacedDigit()).foregroundStyle(Palette.drive)
+            Text(detail).font(.footnote).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    /// "14:32", with the weekday when it isn't today.
+    static func time(_ d: Date) -> String {
+        let t = d.formatted(date: .omitted, time: .shortened)
+        return Calendar.current.isDateInToday(d) ? t : "\(d.formatted(.dateTime.weekday(.abbreviated))) \(t)"
+    }
+
+    static func duration(_ minutes: Int) -> String {
+        let m = max(0, minutes)
+        return m >= 60 ? "\(m / 60) h \(m % 60) min" : "\(m) min"
     }
 }
 

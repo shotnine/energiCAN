@@ -238,6 +238,37 @@ final class ChargeController: ObservableObject {
 
     @Published private(set) var eta: ChargeETA?
     private var etaKW: Double?
+
+    /// The last estimate made on a real bike, kept across disconnects and relaunches
+    /// (UserDefaults "charge.lastEta"), so the finish time is still there after the app is closed.
+    struct SavedETA: Codable, Equatable {
+        var finish: Date
+        var targetPct: Int
+        var socPct: Double
+        var kW: Double
+        var savedAt: Date
+        var dc: Bool
+    }
+
+    static let lastEtaKey = "charge.lastEta"
+    @Published private(set) var lastEta: SavedETA? = UserDefaults.standard.data(forKey: ChargeController.lastEtaKey)
+        .flatMap { try? JSONDecoder().decode(SavedETA.self, from: $0) }
+
+    private func saveEta(_ e: ChargeETA, soc: Double, dc: Bool) {
+        let finish = Date(timeIntervalSince1970: (e.finish.timeIntervalSince1970 / 60).rounded() * 60)
+        // Write when the shown finish minute, target or SOC moves, not on every tick.
+        if let old = lastEta, old.finish == finish, old.targetPct == e.targetPct, Int(old.socPct) == Int(soc), old.dc == dc {
+            return
+        }
+        let saved = SavedETA(finish: finish, targetPct: e.targetPct, socPct: soc, kW: e.kW, savedAt: Date(), dc: dc)
+        lastEta = saved
+        if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: Self.lastEtaKey) }
+    }
+
+    func clearLastEta() {
+        lastEta = nil
+        UserDefaults.standard.removeObject(forKey: Self.lastEtaKey)
+    }
     private var etaLast: TimeInterval = 0
 
     /// Called from the refresh loop. Recomputes about once a second.
@@ -279,6 +310,7 @@ final class ChargeController: ObservableObject {
         guard hours.isFinite else { if eta != nil { eta = nil }; return }
         let next = ChargeETA(minutes: Int((hours * 60).rounded()), targetPct: target, kW: (kw * 10).rounded() / 10)
         if next != eta { eta = next }
+        if !demoMode { saveEta(next, soc: soc, dc: session == .dc) }
     }
 
     private func resetAssistForNewSession() {
