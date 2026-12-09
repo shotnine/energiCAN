@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.shotnine.energican"
         minSdk = 29
         targetSdk = 36
-        versionCode = 39
-        versionName = "1.0.19"
+        versionCode = 40
+        versionName = "1.0.20"
     }
 
     // Release key lives outside the repo; keystore.properties (gitignored) points to it.

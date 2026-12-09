@@ -1800,7 +1800,10 @@ private struct BalanceAssistCard: View {
 
 private struct AllSignalsView: View {
     @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var model: AppModel
     @AppStorage("ride.pinned") private var pinned = ""
+    @State private var snapshotURL: URL?
+    @State private var snapshotFailed = false
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
@@ -1831,6 +1834,59 @@ private struct AllSignalsView: View {
             Text("Hold a signal to add it to the ride screen.").font(.footnote).foregroundStyle(.secondary)
         }
         .navigationTitle("All signals")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let status = model.snapshotStatus {
+                    HStack(spacing: 6) { ProgressView(); Text(status).font(.caption) }
+                } else {
+                    Menu {
+                        Button("Snapshot with full bus scan (~30 s)", systemImage: "antenna.radiowaves.left.and.right") { snapshot(full: true) }
+                            .disabled(!model.transport.isReady || model.demo != nil)
+                        Button("Snapshot of current values", systemImage: "list.bullet.rectangle") { snapshot(full: false) }
+                    } label: {
+                        Label("Export snapshot", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+        .sheet(item: $snapshotURL) { url in
+            SnapshotShareSheet(url: url)
+        }
+        .alert("Couldn't write the snapshot", isPresented: $snapshotFailed) { Button("OK") {} }
+    }
+
+    private func snapshot(full: Bool) {
+        Task {
+            if let url = await model.exportSnapshot(fullScan: full) { snapshotURL = url } else { snapshotFailed = true }
+        }
+    }
+}
+
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+
+/// Shown after a snapshot is written: what it holds, and a share button.
+private struct SnapshotShareSheet: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Label(url.lastPathComponent, systemImage: "doc.text").font(.headline)
+                Text("Every signal's value, the app's charge figures and the latest raw frame of every CAN ID seen, stamped with the date and time. Note what the dash shows at the same moment.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                ShareLink(item: url) {
+                    Label("Share snapshot", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Snapshot saved")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium])
     }
 }
 

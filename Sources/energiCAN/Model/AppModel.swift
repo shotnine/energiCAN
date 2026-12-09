@@ -19,6 +19,10 @@ final class AppModel: ObservableObject {
     let spreadLog = CellSpreadLog()
     let blinkerAlerts = BlinkerAlerts()
     let liveActivity = RideLiveActivity()
+    /// Frames collected during a snapshot's bus scan (latest per ID, with a count); nil otherwise.
+    var snapshotFrames: [UInt32: (frame: CANFrame, count: Int)]?
+    /// Progress text while a snapshot is being made.
+    @Published var snapshotStatus: String?
 
     /// Peak drive power and peak regen since the stream started (kW, both positive).
     @Published private(set) var peakPowerKW: Double = 0
@@ -75,6 +79,9 @@ final class AppModel: ObservableObject {
     }
 
     private func ingest(_ f: CANFrame) {
+        if snapshotFrames != nil {
+            snapshotFrames![f.id] = (f, (snapshotFrames![f.id]?.count ?? 0) + 1)
+        }
         frames.ingest(f)
         signals.ingest(f)
         recorder.record(f)
@@ -491,7 +498,7 @@ final class AppModel: ObservableObject {
 
     /// True from "Go live" until "Stop", even while the adapter briefly pauses to switch
     /// filters. The UI shows this rather than the adapter's moment-to-moment state.
-    @Published private(set) var dashboardStreaming = false
+    @Published var dashboardStreaming = false   // set only here and by the snapshot scan
     private var streamedForCharging = false
     private var streamedSpeedSource = ""
     private var streamedPinned = ""

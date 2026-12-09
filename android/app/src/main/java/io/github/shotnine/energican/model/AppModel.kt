@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 
 /** Wires the dongle, decoders, recorder and ride tracker together and drives the 5 Hz UI refresh. */
 class AppModel(context: Context) {
+    val appContext: Context = context.applicationContext
     val scope: CoroutineScope = MainScope()
     val transport = BleTransport(context.applicationContext)
     val elm = Elm327(transport, scope)
@@ -76,7 +77,7 @@ class AppModel(context: Context) {
     /** The running demo, for its rider controls (throttle, signals, lean). */
     var demoBus by mutableStateOf<DemoBus?>(null); private set
 
-    var dashboardStreaming by mutableStateOf(false); private set
+    var dashboardStreaming by mutableStateOf(false)   // set only here and by the snapshot scan
     private var streamedForCharging = false
     private var lastMonitoringSeen = 0.0
     private var lastAutoRestart = 0.0
@@ -106,7 +107,13 @@ class AppModel(context: Context) {
 
     private fun le16s(lo: Int, hi: Int): Int = ((hi shl 8) or lo).toShort().toInt()
 
+    /** Frames collected during a snapshot's bus scan (latest per ID, with a count); null otherwise. */
+    var snapshotFrames: HashMap<Int, Pair<CanFrame, Int>>? = null
+    /** Progress text while a snapshot is being made. */
+    var snapshotStatus by mutableStateOf<String?>(null)
+
     private fun ingest(f: CanFrame) {
+        snapshotFrames?.let { m -> m[f.id] = f to ((m[f.id]?.second ?: 0) + 1) }
         frames.ingest(f)
         signals.ingest(f)
         recorder.record(f)

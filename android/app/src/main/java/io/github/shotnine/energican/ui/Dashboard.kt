@@ -129,6 +129,7 @@ import io.github.shotnine.energican.model.SignalRole
 import io.github.shotnine.energican.model.Units
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import io.github.shotnine.energican.model.exportSnapshot
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.abs
@@ -1329,8 +1330,31 @@ private fun AllSignalsScreen(model: AppModel, onBack: () -> Unit) {
     var useF by Prefs.bool("useFahrenheit", false)
     var useMiles by Prefs.bool("useMiles", false)
     val pinned by Prefs.string("ride.pinned", "")
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var exportMenu by remember { mutableStateOf(false) }
+    fun snapshot(full: Boolean) {
+        scope.launch {
+            val file = model.exportSnapshot(full)
+            if (file != null) shareFile(ctx, file, "text/csv")
+            else android.widget.Toast.makeText(ctx, "Couldn't write the snapshot", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     Column {
-        Bar("All signals", onBack)
+        Bar("All signals", onBack) {
+            val status = model.snapshotStatus
+            if (status != null) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(6.dp))
+                Text(status, fontSize = 12.sp, color = Palette.dim); Spacer(Modifier.width(12.dp))
+            } else Box {
+                TextButton({ exportMenu = true }) { Text("Export snapshot") }
+                DropdownMenu(exportMenu, { exportMenu = false }) {
+                    DropdownMenuItem(text = { Text("Snapshot with full bus scan (~30 s)") }, enabled = model.transport.isReady && model.demo == null,
+                        onClick = { exportMenu = false; snapshot(true) })
+                    DropdownMenuItem(text = { Text("Snapshot of current values") }, onClick = { exportMenu = false; snapshot(false) })
+                }
+            }
+        }
         Footnote("Hold a signal to add it to the ride screen.", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         LazyVerticalGrid(GridCells.Fixed(2), Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
