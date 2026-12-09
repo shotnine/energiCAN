@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.21",
+          "buildVersion": "41",
+          "date": "2026-12-08",
+          "localizedDescription": "- Charge finish card: shows the bike's own estimate (\"Bike's estimate to 100 %\", DC: to 80 %), without the dash's 9 h 59 min cap. It matches the dash within a couple of minutes on AC (energy ÷ wall power). Hold the card → \"Match the dash…\" fine-tunes it.\n- Charge power cycles Battery → Charger → Wall.\n- Last charge estimate also keeps the other rate (current vs average) and the bike's estimate. Tap it to switch rates, hold to clear.\n- Charge controls enable within a few seconds of connecting or plugging in (previously up to about a minute). No effect on refresh rates while riding.\n- All signals: no longer jumps between Ride and Charge during a snapshot or while open.\n- Charge planner: \"Slow down near the top\" is now optional.\n- Turn signal clicks can start only after the signal has been on a set time (Settings).\n- 3D bike: two fingers turn the view (twist on iPhone; twist or slide on Android) without changing lean or pitch.\n- The safety notice now shows at every launch until you turn that off on the notice.\n\nFree Apple ID: when asked about app extensions, remove them unless you have a spare app ID. The extension is only the Lock Screen Live Activity.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.21/energiCAN-1.0.21.ipa",
+          "size": 6187705,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.20",
           "buildVersion": "40",
           "date": "2026-12-08",
@@ -132,6 +141,16 @@
   ],
   "news": [
     {
+      "title": "energiCAN 1.0.21",
+      "identifier": "release-1.0.21",
+      "caption": "Charge finish card: shows the bike's own estimate (\"Bike's estimate to 100 %\", DC: to 80 %), without the dash's 9 h 59 m",
+      "date": "2026-12-08",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.21"
+    },
+    {
       "title": "energiCAN 1.0.20",
       "identifier": "release-1.0.20",
       "caption": "All signals → Export snapshot: saves a date- and time-stamped file with every signal, the app's charge figures and the l",
@@ -220,16 +239,6 @@
       "appID": "com.shotnine.energican",
       "notify": true,
       "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.12"
-    },
-    {
-      "title": "energiCAN 1.0.10",
-      "identifier": "release-1.0.10",
-      "caption": "Smoother scrolling: holding a block now opens a menu (Rearrange screen, Hide, speed source, tile width) instead of a hol",
-      "date": "2026-12-06",
-      "tintColor": "#30D158",
-      "appID": "com.shotnine.energican",
-      "notify": true,
-      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.10"
     }
   ]
 }
