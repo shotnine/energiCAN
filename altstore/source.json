@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.17",
+          "buildVersion": "37",
+          "date": "2026-12-08",
+          "localizedDescription": "- Charge finish card reacts faster: charge power is now averaged over about 15 s instead of a minute, and it jumps to the new value right after a current change.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.17/energiCAN-1.0.17.ipa",
+          "size": 5926889,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.16",
           "buildVersion": "36",
           "date": "2026-12-08",
@@ -95,6 +104,16 @@
     }
   ],
   "news": [
+    {
+      "title": "energiCAN 1.0.17",
+      "identifier": "release-1.0.17",
+      "caption": "Charge finish card reacts faster: charge power is now averaged over about 15 s instead of a minute, and it jumps to the ",
+      "date": "2026-12-08",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.17"
+    },
     {
       "title": "energiCAN 1.0.16",
       "identifier": "release-1.0.16",
