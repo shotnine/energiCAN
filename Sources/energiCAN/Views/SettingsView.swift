@@ -125,6 +125,67 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    Toggle("Go live automatically", isOn: $autoGoLive)
+                    Toggle("Charge view when plugged in", isOn: $autoChargeView)
+                    Picker("Keep screen on", selection: $keepOn) {
+                        Text("Always").tag("always")
+                        Text("While connected").tag("connected")
+                        Text("Off").tag("off")
+                    }
+                } header: {
+                    Text("Connection")
+                } footer: {
+                    Text("Go live starts the live dashboard as soon as the dongle connects. Charge view switches to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone locking while the app is open.")
+                }
+                Section {
+                    Toggle("Ride mode and regen controls", isOn: guarded($modes.enabled, ack: "ack.modeControls",
+                        title: "Turn on ride mode and regen controls?",
+                        message: "The app will be able to change your bike's ride mode and regen level, which changes how it accelerates and slows down. This uses community-researched commands, not an official feature. Use at your own risk."))
+                    if modes.enabled {
+                        Toggle("Allow changes while moving", isOn: $modes.allowWhileMoving)
+                    }
+                } header: {
+                    Text("Ride modes (experimental)")
+                } footer: {
+                    Text(modes.allowWhileMoving
+                         ? "⚠️ Changes while moving are on. A new ride mode or regen level changes how the bike accelerates and slows the moment it lands, and the app takes a second or two to send it. Only change modes when upright, steady and with the throttle settled, never mid-corner or while braking. You're responsible for using this safely."
+                         : "Tap the mode and regen buttons on the Ride screen to change them. Only works while the bike is stopped unless you allow it while moving. The app checks the bike actually switched. Changes are logged with the charge commands.")
+                }
+                Section {
+                    Toggle("Charging controls", isOn: guarded($charging.enabled, ack: "ack.chargeControls",
+                        title: "Turn on charging controls?",
+                        message: "The app will be able to change the charge current, set the charge limit and stop charging. This uses community-researched commands, not an official feature. Use at your own risk."))
+                    if charging.enabled {
+                        Toggle("Ask before each send", isOn: Binding(get: { !skipConfirm }, set: { skipConfirm = !$0 }))
+                    }
+                    if FileManager.default.fileExists(atPath: ChargeController.auditURL.path()) {
+                        ShareLink(item: ChargeController.auditURL) { Label("Charge command log", systemImage: "doc.text") }
+                    }
+                } header: {
+                    Text("Charging")
+                } footer: {
+                    Text("Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks.")
+                }
+                Section("Data") {
+                    NavigationLink {
+                        SignalsListView()
+                    } label: {
+                        LabeledContent("Signal map", value: "\(signals.signals.count)")
+                    }
+                    NavigationLink("Recorded logs") { LogsView() }
+                }
+                Section {
+                    NavigationLink {
+                        ABRPView()
+                    } label: {
+                        LabeledContent("ABRP live data", value: UserDefaults.standard.bool(forKey: "abrp.enabled") ? "On" : "Off")
+                    }
+                } header: {
+                    Text("ABRP")
+                } footer: {
+                    Text("Sends live data to A Better Route Planner while connected.")
+                }
+                Section {
                     ForEach(AppTab.optional) { tab in
                         Toggle(isOn: Binding(
                             get: { shown.contains(tab) },
@@ -153,19 +214,6 @@ struct SettingsView: View {
                 } footer: {
                     Text("One-row header puts Ride/Charge and the live or demo button on one line. Hide header tucks those controls away a few seconds after you go live or start a demo, so more of the dash fits; tap the arrow at the top left to bring them back.")
                 }
-                Section {
-                    Toggle("Go live automatically", isOn: $autoGoLive)
-                    Toggle("Charge view when plugged in", isOn: $autoChargeView)
-                    Picker("Keep screen on", selection: $keepOn) {
-                        Text("Always").tag("always")
-                        Text("While connected").tag("connected")
-                        Text("Off").tag("off")
-                    }
-                } header: {
-                    Text("Connection")
-                } footer: {
-                    Text("Go live starts the live dashboard as soon as the dongle connects. Charge view switches to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone locking while the app is open.")
-                }
                 Section("Units") {
                     Picker("Distance and speed", selection: $useMiles) {
                         Text("Kilometres").tag(false)
@@ -175,20 +223,6 @@ struct SettingsView: View {
                         Text("°C").tag(false)
                         Text("°F").tag(true)
                     }
-                }
-                Section {
-                    Toggle("Ride mode and regen controls", isOn: guarded($modes.enabled, ack: "ack.modeControls",
-                        title: "Turn on ride mode and regen controls?",
-                        message: "The app will be able to change your bike's ride mode and regen level, which changes how it accelerates and slows down. This uses community-researched commands, not an official feature. Use at your own risk."))
-                    if modes.enabled {
-                        Toggle("Allow changes while moving", isOn: $modes.allowWhileMoving)
-                    }
-                } header: {
-                    Text("Ride modes (experimental)")
-                } footer: {
-                    Text(modes.allowWhileMoving
-                         ? "⚠️ Changes while moving are on. A new ride mode or regen level changes how the bike accelerates and slows the moment it lands, and the app takes a second or two to send it. Only change modes when upright, steady and with the throttle settled, never mid-corner or while braking. You're responsible for using this safely."
-                         : "Tap the mode and regen buttons on the Ride screen to change them. Only works while the bike is stopped unless you allow it while moving. The app checks the bike actually switched. Changes are logged with the charge commands.")
                 }
                 Section {
                     NavigationLink("Arrange ride screen") { RideLayoutEditor() }
@@ -328,34 +362,6 @@ struct SettingsView: View {
                         Text("Shows range and charge on the Lock Screen and in the Dynamic Island while the app is connected. It updates when a number changes, at most every 5 seconds, and goes away 3 minutes after the bike stops reporting. Turn signals show as a glowing arrow (or the hazard triangle) within a second or two; iOS doesn't let Live Activities blink. While charging, Charge progress swaps in the battery %, a bar to the charge limit, the charge power and when it should finish (allowing for Balance assist's slower stage).")
                     }
                     .onChange(of: liveActivity) { _, on in if !on { model.liveActivity.end() } }
-                }
-                Section("Data") {
-                    NavigationLink {
-                        SignalsListView()
-                    } label: {
-                        LabeledContent("Signal map", value: "\(signals.signals.count)")
-                    }
-                    NavigationLink("Recorded logs") { LogsView() }
-                    NavigationLink {
-                        ABRPView()
-                    } label: {
-                        LabeledContent("ABRP live data", value: UserDefaults.standard.bool(forKey: "abrp.enabled") ? "On" : "Off")
-                    }
-                }
-                Section {
-                    Toggle("Charging controls", isOn: guarded($charging.enabled, ack: "ack.chargeControls",
-                        title: "Turn on charging controls?",
-                        message: "The app will be able to change the charge current, set the charge limit and stop charging. This uses community-researched commands, not an official feature. Use at your own risk."))
-                    if charging.enabled {
-                        Toggle("Ask before each send", isOn: Binding(get: { !skipConfirm }, set: { skipConfirm = !$0 }))
-                    }
-                    if FileManager.default.fileExists(atPath: ChargeController.auditURL.path()) {
-                        ShareLink(item: ChargeController.auditURL) { Label("Charge command log", systemImage: "doc.text") }
-                    }
-                } header: {
-                    Text("Charging")
-                } footer: {
-                    Text("Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks.")
                 }
                 Section {
                     if let demo = model.demo {
