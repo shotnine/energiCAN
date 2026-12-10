@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>energiCAN Privacy Policy</title>
+<style>
+  body { font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1.25rem; color: #1d1d1f; background: #fff; }
+  h1 { font-size: 1.8rem; margin-bottom: .25rem; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  .muted { color: #6e6e73; }
+  a { color: #0066cc; }
+  @media (prefers-color-scheme: dark) { body { color: #f5f5f7; background: #000; } .muted { color: #a1a1a6; } a { color: #4da3ff; } }
+</style>
+</head>
+<body>
+<h1>energiCAN Privacy Policy</h1>
+<p class="muted">Last updated: December 10, 2026</p>
+
+<p>energiCAN is a dashboard app for electric motorcycles. It reads data from your bike over a Bluetooth OBD dongle and shows it on your iPhone. This policy explains what happens to that data.</p>
+
+<h2>Summary</h2>
+<p>The developer of energiCAN does not collect, receive or store any of your data. There are no accounts, analytics, ads or tracking. Everything stays on your phone unless you turn on ABRP live data, described below.</p>
+
+<h2>Data that stays on your device</h2>
+<ul>
+  <li><strong>Bike data</strong> read over Bluetooth, such as state of charge, power, speed, temperatures, voltages and odometer.</li>
+  <li><strong>Location</strong> from the phone's GPS, used to measure ride distance and speed. It's only used while the app is in use.</li>
+  <li><strong>Ride history, charge sessions and settings</strong>, saved in the app's storage on your phone.</li>
+</ul>
+<p>This data never leaves your device unless you send it yourself, for example by exporting or sharing a file. It is deleted when you delete the app.</p>
+
+<h2>ABRP live data (optional)</h2>
+<p>energiCAN can send live data to <a href="https://abetterrouteplanner.com">A Better Routeplanner (ABRP)</a>, a route planning service, so it can plan trips with your bike's real charge level. This is <strong>off by default</strong>. It only runs after you turn it on and enter your own ABRP token.</p>
+<p>While it's on and the app is connected to your bike, energiCAN sends the following directly to ABRP about every 5 seconds:</p>
+<ul>
+  <li>state of charge, power, speed and charging state</li>
+  <li>battery pack voltage, current and temperature</li>
+  <li>odometer and estimated range</li>
+  <li>your GPS location, only if the "send location" option is on</li>
+</ul>
+<p>The data goes from your phone straight to ABRP and is linked to your ABRP account through your token. The developer of energiCAN never receives it. Demo data is never sent. ABRP's handling of this data is covered by <a href="https://abetterrouteplanner.com/privacy">ABRP's privacy policy</a>. You can stop sending at any time by turning ABRP live data off in Settings.</p>
+
+<h2>Permissions</h2>
+<ul>
+  <li><strong>Bluetooth</strong>: to connect to your OBD dongle, including in the background so logging continues when the screen is locked.</li>
+  <li><strong>Location</strong>: to measure ride distance and speed, and for ABRP if you choose.</li>
+</ul>
+
+<h2>Children</h2>
+<p>energiCAN is not directed at children and does not knowingly collect any data from anyone.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the updated version will be posted on this page with a new date.</p>
+
+<h2>Contact</h2>
+<p>Questions about this policy can be raised on the project's <a href="https://github.com/shotnine/energiCAN/issues">GitHub issues page</a>.</p>
+
+<p class="muted">energiCAN is an independent project and is not affiliated with or endorsed by Energica Motor Company.</p>
+</body>
+</html>
