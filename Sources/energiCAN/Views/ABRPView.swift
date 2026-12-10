@@ -15,14 +15,7 @@ struct ABRPView: View {
         Form {
             Section {
                 Toggle("Send live data to ABRP", isOn: $enabled)
-                SecureField("ABRP token", text: $token)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                if !token.isEmpty {
-                    Button("Paste over token") { if let s = UIPasteboard.general.string { token = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
-                } else {
-                    Button("Paste token") { if let s = UIPasteboard.general.string { token = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
-                }
+                LockedSecret(title: "ABRP token", value: $token)
             } header: {
                 Text("1. Your ABRP token")
             } footer: {
@@ -30,12 +23,7 @@ struct ABRPView: View {
             }
 
             Section {
-                SecureField("ABRP API key", text: $apiKey)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button(apiKey.isEmpty ? "Paste API key" : "Paste over API key") {
-                    if let s = UIPasteboard.general.string { apiKey = s.trimmingCharacters(in: .whitespacesAndNewlines) }
-                }
+                LockedSecret(title: "ABRP API key", value: $apiKey)
                 Link("Get a free API key", destination: URL(string: "https://abetterrouteplanner.com/home/app/api-keys/telemetry")!)
             } header: {
                 Text("2. Your API key")
@@ -101,5 +89,69 @@ struct ABRPView: View {
             return "No charge level from the bike yet, so nothing would be sent."
         }
         return s
+    }
+}
+
+/// A saved secret shown locked (masked, read-only) so it isn't changed by accident.
+/// Edit unlocks it; Save asks before replacing a saved value with a different one.
+private struct LockedSecret: View {
+    let title: String
+    @Binding var value: String
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var confirm = false
+
+    var body: some View {
+        if value.isEmpty || editing {
+            SecureField(title, text: $draft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(draft.isEmpty ? "Paste" : "Paste over") {
+                if let s = UIPasteboard.general.string { draft = s.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+            HStack {
+                Button("Save") { save() }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.borderless)
+                if !value.isEmpty {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { editing = false; draft = "" }
+                        .buttonStyle(.borderless)
+                }
+            }
+            .alert("Change the \(title)?", isPresented: $confirm) {
+                Button("Cancel", role: .cancel) {}
+                Button("Change", role: .destructive) { commit() }
+            } message: {
+                Text("The saved \(title) will be replaced. ABRP live data will use the new one from now on.")
+            }
+        } else {
+            HStack {
+                Label {
+                    LabeledContent(title, value: Self.masked(value))
+                } icon: {
+                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                }
+                Button("Edit") { draft = value; editing = true }
+                    .buttonStyle(.borderless)
+                    .padding(.leading, 8)
+            }
+        }
+    }
+
+    private func save() {
+        let new = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty || new == value { commit() } else { confirm = true }
+    }
+
+    private func commit() {
+        value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        editing = false
+    }
+
+    /// Dots and the last 4 characters, so you can tell which one is saved.
+    static func masked(_ s: String) -> String {
+        s.count <= 4 ? String(repeating: "•", count: s.count) : "••••" + s.suffix(4)
     }
 }

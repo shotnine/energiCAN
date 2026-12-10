@@ -11,6 +11,9 @@ struct SettingsView: View {
     @AppStorage("useMiles") private var useMiles = false
     @AppStorage("useFahrenheit") private var useFahrenheitSetting = false
     @AppStorage("autoGoLive") private var autoGoLive = true
+    @AppStorage("charge.showLastEta") private var showLastEta = false
+    @AppStorage("spreadLog.max") private var spreadMax = true
+    @AppStorage("spreadLog.min") private var spreadMin = false
     @AppStorage("riskNoticeEveryLaunch") private var riskEveryLaunch = false
     @State private var pendingAck: PendingAck?
 
@@ -158,21 +161,28 @@ struct SettingsView: View {
                     if charging.enabled {
                         Toggle("Ask before each send", isOn: Binding(get: { !skipConfirm }, set: { skipConfirm = !$0 }))
                     }
+                    Toggle("Show last charge estimate", isOn: $showLastEta)
                     if FileManager.default.fileExists(atPath: ChargeController.auditURL.path()) {
                         ShareLink(item: ChargeController.auditURL) { Label("Charge command log", systemImage: "doc.text") }
                     }
                 } header: {
                     Text("Charging")
                 } footer: {
-                    Text("Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks.")
+                    Text("Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks. Show last charge estimate keeps the last finish time on the Charge screen after unplugging or closing the app (hold it to clear).")
                 }
-                Section("Data") {
+                Section {
                     NavigationLink {
                         SignalsListView()
                     } label: {
                         LabeledContent("Signal map", value: "\(signals.signals.count)")
                     }
                     NavigationLink("Recorded logs") { LogsView() }
+                    Toggle("Log highest cell spread", isOn: $spreadMax)
+                    Toggle("Log lowest cell spread", isOn: $spreadMin)
+                } header: {
+                    Text("Data")
+                } footer: {
+                    Text("Cell spread logs keep records of the gap between the highest and lowest cell (mV), shown in the cell spread card. Highest: at rest, under load and per day. Lowest: at rest only, best and per day.")
                 }
                 Section {
                     NavigationLink {

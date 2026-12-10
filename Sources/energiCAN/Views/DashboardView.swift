@@ -1474,6 +1474,8 @@ private struct ChargeFinishCard: View {
     @State private var matchFailed = false
     /// "current" (smoothed over ~15 s) or "average" (since the session started).
     @AppStorage("charge.etaBasis") private var etaBasis = "current"
+    /// Show the last saved estimate when not charging (Settings → Charging). Off by default.
+    @AppStorage("charge.showLastEta") private var showLastEta = false
 
     var body: some View {
         TimelineView(.everyMinute) { _ in content }
@@ -1506,7 +1508,7 @@ private struct ChargeFinishCard: View {
                 .alert("Couldn't match", isPresented: $matchFailed) { Button("OK") {} } message: {
                     Text("It needs a charge with a current reading, and on AC a dash time under 9 h 59 min.")
                 }
-        } else if let s = charging.lastEta {
+        } else if showLastEta, let s = charging.lastEta {
             savedCard(s)
                 .contentShape(Rectangle())
                 .onTapGesture { etaBasis = etaBasis == "average" ? "current" : "average" }
@@ -2067,7 +2069,7 @@ enum RideLayout {
         case "modes": "Ride mode and regen"
         case "indicators": "Go, kickstand, reverse"
         case "speed": "Speed"
-        case "spreadLog": "Highest cell spread"
+        case "spreadLog": "Cell spread records"
         case "trip": "Trip page"
         case "counters": "Trip counters page"
         case "tilt": "Tilt page"
@@ -2166,39 +2168,56 @@ private struct IdleCountdown: View {
     }
 }
 
-/// Highest cell spread on record: at rest, under load, and today. Tap for the daily history.
+/// Cell spread on record: highest at rest, under load and today, and (if that log is on) the
+/// lowest at rest, ever and today. Tap for the daily history. Hidden when both logs are off.
 private struct SpreadRecordCard: View {
     @EnvironmentObject var log: CellSpreadLog
+    @AppStorage("spreadLog.max") private var logMax = true
+    @AppStorage("spreadLog.min") private var logMin = false
     @State private var showHistory = false
 
     var body: some View {
         let s = log.store
-        Button { showHistory = true } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("Highest cell spread").font(.headline)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Palette.dim)
+        if logMax || logMin {
+            Button { showHistory = true } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(logMax && logMin ? "Cell spread" : logMax ? "Highest cell spread" : "Lowest cell spread")
+                            .font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(Palette.dim)
+                    }
+                    if logMax {
+                        if logMin { Text("Highest").font(.caption.weight(.semibold)).foregroundStyle(Palette.dim) }
+                        HStack(alignment: .top) {
+                            entry("At rest", s.rest)
+                            entry("Under load", s.load)
+                            entry("Today", log.today)
+                        }
+                    }
+                    if logMin {
+                        if logMax { Text("Lowest (at rest)").font(.caption.weight(.semibold)).foregroundStyle(Palette.dim) }
+                        HStack(alignment: .top) {
+                            entry(logMax ? "Best" : "Best at rest", s.restMin, colour: false)
+                            entry("Today", log.todayMin, colour: false)
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                        }
+                    }
                 }
-                HStack(alignment: .top) {
-                    entry("At rest", s.rest)
-                    entry("Under load", s.load)
-                    entry("Today", log.today)
-                }
+                .padding()
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
             }
-            .padding()
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showHistory) { SpreadHistory() }
         }
-        .buttonStyle(.plain)
-        .sheet(isPresented: $showHistory) { SpreadHistory() }
     }
 
-    private func entry(_ title: String, _ e: CellSpreadLog.Entry?) -> some View {
+    private func entry(_ title: String, _ e: CellSpreadLog.Entry?, colour: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(Palette.dim)
             Text(e.map { String(format: "%.0f mV", $0.mv) } ?? "–")
                 .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
-                .foregroundStyle(e.map { $0.mv >= 50 ? Palette.hot : $0.mv >= 25 ? Palette.high : Color.white } ?? .white)
+                .foregroundStyle(colour ? e.map { $0.mv >= 50 ? Palette.hot : $0.mv >= 25 ? Palette.high : Color.white } ?? .white : .white)
             if let e {
                 Text(e.date.formatted(.dateTime.day().month(.abbreviated)))
                     .font(.caption2).foregroundStyle(Palette.dim)
@@ -2210,23 +2229,40 @@ private struct SpreadRecordCard: View {
 
 private struct SpreadHistory: View {
     @EnvironmentObject var log: CellSpreadLog
+    @AppStorage("spreadLog.max") private var logMax = true
+    @AppStorage("spreadLog.min") private var logMin = false
     @Environment(\.dismiss) private var dismiss
     @State private var confirmReset = false
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    row("At rest", log.store.rest)
-                    row("Under load", log.store.load)
-                } header: {
-                    Text("Records")
-                } footer: {
-                    Text("At rest means under 2 kW in or out; under load, the spread widens with voltage sag and doesn't mean the pack is out of balance. A reading only counts if it held for two samples in a row.")
+                if logMax {
+                    Section {
+                        row("At rest", log.store.rest)
+                        row("Under load", log.store.load)
+                    } header: {
+                        Text("Highest")
+                    } footer: {
+                        Text("At rest means under 2 kW in or out; under load, the spread widens with voltage sag and doesn't mean the pack is out of balance. A reading only counts if it held for two samples in a row.")
+                    }
+                    Section("Highest each day") {
+                        if log.store.daily.isEmpty { Text("Nothing recorded yet.").foregroundStyle(.secondary) }
+                        ForEach(log.store.daily) { row($0.date.formatted(date: .abbreviated, time: .omitted), $0) }
+                    }
                 }
-                Section("Highest each day") {
-                    if log.store.daily.isEmpty { Text("Nothing recorded yet.").foregroundStyle(.secondary) }
-                    ForEach(log.store.daily) { row($0.date.formatted(date: .abbreviated, time: .omitted), $0) }
+                if logMin {
+                    Section {
+                        row("Best at rest", log.store.restMin)
+                    } header: {
+                        Text("Lowest")
+                    } footer: {
+                        Text("Only counted at rest (under 2 kW in or out), and only if it held for two samples in a row. A low spread after a full charge shows the pack is well balanced.")
+                    }
+                    Section("Lowest each day (at rest)") {
+                        if log.store.dailyMin.isEmpty { Text("Nothing recorded yet.").foregroundStyle(.secondary) }
+                        ForEach(log.store.dailyMin) { row($0.date.formatted(date: .abbreviated, time: .omitted), $0) }
+                    }
                 }
                 Section {
                     Button("Reset records", role: .destructive) { confirmReset = true }
