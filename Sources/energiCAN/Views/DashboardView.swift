@@ -552,6 +552,9 @@ private struct RideDash: View {
     @AppStorage("ride.sigWidths") private var sigWidths = ""
     @AppStorage("blinker.edge") private var blinkEdge = false
     @State private var editingLayout = false
+    @State private var showSOCCheck = false
+    @AppStorage("landscape.columns") private var landscapeColumns = 2
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @EnvironmentObject var counters: CounterStore
     @EnvironmentObject var batteryAlerts: BatteryAlertStore
     @State private var page = 0
@@ -637,18 +640,39 @@ private struct RideDash: View {
                     .font(.footnote)
             } else {
                 // Consecutive pinned signals share rows according to their widths.
-                ForEach(RideLayout.rows(items.filter { !hidden.contains($0) }, widths: sigWidths), id: \.self) { row in
-                    if row.count == 1 && !row[0].hasPrefix("sig:") {
-                        section(row[0], power: power)
-                            .contextMenu { blockMenu(row[0]) }
-                    } else {
-                        FractionRow(fractions: row.map { 1 / CGFloat(RideLayout.width(of: $0, in: sigWidths)) }) {
-                            ForEach(row, id: \.self) { id in
-                                section(id, power: power)
-                                    .contextMenu { blockMenu(id) }
-                            }
+                let rows = RideLayout.rows(items.filter { !hidden.contains($0) }, widths: sigWidths)
+                if verticalSizeClass == .compact && landscapeColumns > 1 && rows.count > 1 {
+                    // Landscape phone: columns side by side, speed and the blocks above it in the first.
+                    let cols = RideLayout.landscapeColumns(rows, count: landscapeColumns)
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(cols.indices, id: \.self) { c in
+                            VStack(spacing: 16) { ForEach(cols[c], id: \.self) { rowView($0, power: power) } }
+                                .frame(maxWidth: .infinity)
                         }
                     }
+                } else {
+                    ForEach(rows, id: \.self) { rowView($0, power: power) }
+                }
+            }
+        }
+        .sheet(isPresented: $showSOCCheck) {
+            NavigationStack {
+                BatteryCheckView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSOCCheck = false } } }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: [String], power: Double?) -> some View {
+        if row.count == 1 && !row[0].hasPrefix("sig:") {
+            section(row[0], power: power)
+                .contextMenu { blockMenu(row[0]) }
+        } else {
+            FractionRow(fractions: row.map { 1 / CGFloat(RideLayout.width(of: $0, in: sigWidths)) }) {
+                ForEach(row, id: \.self) { id in
+                    section(id, power: power)
+                        .contextMenu { blockMenu(id) }
                 }
             }
         }
@@ -659,6 +683,9 @@ private struct RideDash: View {
     private func blockMenu(_ id: String) -> some View {
         Button { withAnimation { editingLayout = true } } label: {
             Label("Rearrange screen", systemImage: "rectangle.3.group")
+        }
+        if id == "battery" {
+            Button { showSOCCheck = true } label: { Label("Check battery % against the dash", systemImage: "battery.75percent") }
         }
         if id == "speed" {
             Picker("Speed from", selection: $speedSource) {
@@ -1985,7 +2012,8 @@ struct SignalTile: View {
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                let shown = reading.map { def.display($0.value, fahrenheit: useFahrenheit, miles: useMiles) }
+                let shown = reading.map { def.display(def.role == .soc ? SignalStore.adjustedSOC($0.value) : $0.value,
+                                                      fahrenheit: useFahrenheit, miles: useMiles) }
                 Text(shown?.value ?? "–")
                     .font(.title3.monospacedDigit().bold())
                     .lineLimit(1).minimumScaleFactor(0.5)
@@ -2111,6 +2139,35 @@ enum RideLayout {
 
     /// Groups the visible blocks into rows: each built-in block alone, runs of pinned signals
     /// packed left to right while they fit in one row.
+    /// Landscape: splits the rows into `count` columns of roughly equal (estimated) height,
+    /// keeping the speed and every block above it in the first column.
+    static func landscapeColumns(_ rows: [[String]], count: Int) -> [[[String]]] {
+        func weight(_ row: [String]) -> Double {
+            switch row.first ?? "" {
+            case "speed": 4
+            case "cells", "spreadLog": 3
+            case "rangeAtSpeeds", "range", "power": 1.5
+            default: 1
+            }
+        }
+        let n = min(max(count, 1), rows.count)
+        let speedRow = rows.firstIndex { $0.contains("speed") } ?? 0
+        let total = rows.map(weight).reduce(0, +)
+        var cols: [[[String]]] = [[]]
+        var height = 0.0
+        for (i, r) in rows.enumerated() {
+            let w = weight(r)
+            let left = rows.count - i            // rows not yet placed, this one included
+            let colsLeft = n - cols.count        // empty columns still to fill
+            let full = height + w / 2 > total / Double(n)
+            if !cols[cols.count - 1].isEmpty, i > speedRow, colsLeft > 0, full || left <= colsLeft {
+                cols.append([]); height = 0
+            }
+            cols[cols.count - 1].append(r); height += w
+        }
+        return cols
+    }
+
     static func rows(_ items: [String], widths: String) -> [[String]] {
         var out: [[String]] = []
         var row: [String] = []

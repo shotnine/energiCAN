@@ -73,6 +73,7 @@ final class ABRPUploader: ObservableObject {
         func fresh(_ role: SignalRole) -> Double? {
             guard let def = s.definition(for: role), let r = s.readings[def.id],
                   now - r.time < maxAge, r.value.isFinite else { return nil }
+            if role == .soc, UserDefaults.standard.bool(forKey: "abrp.adjustedSOC") { return SignalStore.adjustedSOC(r.value) }
             return r.value
         }
         guard let soc = fresh(.soc) else { return nil }

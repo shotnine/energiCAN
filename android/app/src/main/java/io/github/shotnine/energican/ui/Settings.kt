@@ -55,6 +55,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
         "signals" -> { SignalsList(model, nav); return }
         "logs" -> { LogsScreen(model) { nav.pop() }; return }
         "abrp" -> { ABRPScreen(model) { nav.pop() }; return }
+        "soccheck" -> { BatteryCheckScreen(model) { nav.pop() }; return }
         "notice" -> { Column { Bar("Safety notice", { nav.pop() }); RiskNotice() }; return }
         "screen:sniffer", "screen:rides", "screen:diagnostics" -> {
             val sub = remember(nav.top) { Nav() }
@@ -209,6 +210,23 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 SwitchRow("Hide header when live", autoHideHeader) { autoHideHeader = it }
                 if (autoHideHeader) StepperRow("After", "${autoHideSeconds.toInt()} s",
                     { autoHideSeconds = maxOf(2.0, autoHideSeconds - 1) }, { autoHideSeconds = minOf(30.0, autoHideSeconds + 1) })
+            }
+            Group("Battery %", "The app shows the battery's own state of charge, which can read 1–2 % above the dash. The offset is added to every percentage the app shows and uses; ABRP gets the battery's own value unless you turn on Send SOC with offset there. Check against the dash compares the two side by side and can set the offset for you; you can also hold the battery bar on the ride screen.") {
+                var socOffset by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0)
+                ValueRow("Check against the dash", (if (socOffset == 0) "No offset" else "%+d %%".format(socOffset)) + "  ›") { nav.push("soccheck") }
+                StepperRow("SOC offset", "%+d %%".format(socOffset), { socOffset = maxOf(-10, socOffset - 1) }, { socOffset = minOf(10, socOffset + 1) })
+            }
+            Group("Screen", "In landscape the ride screen is split into columns (2 by default): speed and the blocks above it in the first, the rest spread over the others. Turn with phone follows the phone's auto-rotate setting.") {
+                var orientation by Prefs.string("screen.orientation", "portrait")
+                var columns by Prefs.int("landscape.columns", 2)
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Footnote("Orientation")
+                    Segmented(listOf("portrait" to "Portrait", "auto" to "Turn with phone", "landscape" to "Landscape"), orientation) { orientation = it }
+                    if (orientation != "portrait") {
+                        Footnote("Ride screen columns in landscape", modifier = Modifier.padding(top = 10.dp))
+                        Segmented(listOf(1 to "1", 2 to "2", 3 to "3"), columns) { columns = it }
+                    }
+                }
             }
             Group("Units") {
                 Column(Modifier.padding(16.dp)) {

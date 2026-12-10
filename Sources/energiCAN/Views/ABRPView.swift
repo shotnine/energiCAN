@@ -9,6 +9,8 @@ struct ABRPView: View {
     @AppStorage("abrp.apiKey") private var apiKey = ""
     @AppStorage("abrp.gps") private var sendGPS = true
     @AppStorage("abrp.carModel") private var carModel = ""
+    @AppStorage("abrp.adjustedSOC") private var adjustedSOC = false
+    @AppStorage(SignalStore.socOffsetKey) private var socOffset = 0
     @State private var showPreview = false
 
     var body: some View {
@@ -35,11 +37,12 @@ struct ABRPView: View {
 
             Section {
                 Toggle("Include phone location", isOn: $sendGPS)
+                Toggle("Send SOC with offset (\(socOffset > 0 ? "+" : "")\(socOffset) %)", isOn: $adjustedSOC)
                 TextField("ABRP car model code (optional)", text: $carModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: {
-                Text("Location uses the phone's GPS while the app is in use. The ABRP app adds its own location when it's open, so you can leave this off. The car model code is only needed if ABRP doesn't already know which bike the token belongs to.")
+                Text("Location uses the phone's GPS while the app is in use. The ABRP app adds its own location when it's open, so you can leave this off. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. SOC with offset sends the state of charge with the Battery % offset from Settings (closer to the dash) instead of the battery's own value; energy left follows it.")
             }
 
             Section {

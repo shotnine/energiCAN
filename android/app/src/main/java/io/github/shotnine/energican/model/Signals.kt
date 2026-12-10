@@ -162,9 +162,23 @@ class SignalStore(private val context: Context) {
         if (live != readings) readings = HashMap(live)
     }
 
+    /** The value for a role. State of charge has the "SOC offset" setting added, so the app can
+     *  match the bike's dash; [rawValue] gives what the bike sent. */
     fun value(role: SignalRole): Double? {
+        val v = rawValue(role) ?: return null
+        return if (role == SignalRole.SOC) adjustedSoc(v) else v
+    }
+
+    fun rawValue(role: SignalRole): Double? {
         val def = signals.firstOrNull { it.role == role } ?: return null
         return readings[def.id]?.value
+    }
+
+    companion object {
+        /** Settings → Battery %: added to the BMS state of charge (whole %, may be negative). */
+        const val SOC_OFFSET_KEY = "soc.offset"
+        val socOffset: Int get() = Prefs.int(SOC_OFFSET_KEY, 0).value
+        fun adjustedSoc(raw: Double) = (raw + socOffset).coerceIn(0.0, 100.0)
     }
 
     fun valueNamed(name: String): Double? {

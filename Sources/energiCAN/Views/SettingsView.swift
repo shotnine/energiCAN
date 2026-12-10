@@ -82,6 +82,9 @@ struct SettingsView: View {
     @AppStorage("liveActivity.signals") private var liveSignals = true
     @AppStorage("liveActivity.charge") private var liveCharge = true
     @AppStorage("screen.keepOn") private var keepOn = "always"
+    @AppStorage(ScreenOrientation.key) private var orientation = "portrait"
+    @AppStorage("landscape.columns") private var landscapeColumns = 2
+    @AppStorage(SignalStore.socOffsetKey) private var socOffset = 0
     @AppStorage("autoChargeView") private var autoChargeView = true
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
     @AppStorage("dash.compactHeader") private var compactHeader = false
@@ -223,6 +226,37 @@ struct SettingsView: View {
                     Text("Dash header")
                 } footer: {
                     Text("One-row header puts Ride/Charge and the live or demo button on one line. Hide header tucks those controls away a few seconds after you go live or start a demo, so more of the dash fits; tap the arrow at the top left to bring them back.")
+                }
+                Section {
+                    NavigationLink {
+                        BatteryCheckView()
+                    } label: {
+                        LabeledContent("Check against the dash", value: socOffset == 0 ? "No offset" : (socOffset > 0 ? "+\(socOffset) %" : "\(socOffset) %"))
+                    }
+                    Stepper("SOC offset: \(socOffset > 0 ? "+" : "")\(socOffset) %", value: $socOffset, in: -10...10)
+                } header: {
+                    Text("Battery %")
+                } footer: {
+                    Text("The app shows the battery's own state of charge, which can read 1–2 % above the dash. The offset is added to every percentage the app shows and uses; ABRP gets the battery's own value unless you turn on Send SOC with offset there. Check against the dash compares the two side by side and can set the offset for you; you can also hold the battery bar on the ride screen.")
+                }
+                Section {
+                    Picker("Orientation", selection: $orientation) {
+                        Text("Portrait").tag("portrait")
+                        Text("Turn with phone").tag("auto")
+                        Text("Landscape").tag("landscape")
+                    }
+                    .onChange(of: orientation) { _, _ in ScreenOrientation.apply() }
+                    if orientation != "portrait" {
+                        Picker("Ride screen columns in landscape", selection: $landscapeColumns) {
+                            Text("1").tag(1)
+                            Text("2").tag(2)
+                            Text("3").tag(3)
+                        }
+                    }
+                } header: {
+                    Text("Screen")
+                } footer: {
+                    Text("In landscape the ride screen is split into columns (2 by default): speed and the blocks above it in the first, the rest spread over the others. Turn with phone follows the phone (portrait lock in Control Centre still applies).")
                 }
                 Section("Units") {
                     Picker("Distance and speed", selection: $useMiles) {

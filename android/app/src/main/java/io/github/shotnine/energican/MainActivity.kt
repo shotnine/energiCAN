@@ -54,6 +54,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Settings → Screen: "portrait", "auto" (follows the phone's auto-rotate) or "landscape". */
+    fun setOrientation(mode: String) {
+        requestedOrientation = when (mode) {
+            "auto" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER
+            "landscape" -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+            else -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
     fun setKeepScreenOn(on: Boolean) {
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

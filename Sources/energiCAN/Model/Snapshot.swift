@@ -78,6 +78,8 @@ extension AppModel {
             ("Pack current (+ = discharge)", f(signals.value(for: .packCurrent), 1), "A"),
             ("Mains voltage", f(signals.value(for: .mainsVoltage), 0), "V"),
             ("SOC", f(signals.value(for: .soc), 1), "%"),
+            ("SOC from the BMS (0x200, before offset)", f(signals.rawValue(for: .soc), 0), "%"),
+            ("SOC offset setting", String(Int(SignalStore.socOffset)), "%"),
             ("AC setpoint committed (0x10A)", f(s.acCommittedA, 1), "A"),
             ("AC selected (0x121)", s.acSelectedA.map(String.init) ?? "", "A"),
             ("AC ceiling (0x121)", s.acCeilingA.map(String.init) ?? "", "A"),

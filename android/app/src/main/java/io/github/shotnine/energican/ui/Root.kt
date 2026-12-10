@@ -90,6 +90,8 @@ fun Root(model: AppModel, activity: MainActivity) {
             val needsNotice = !noticeDone && (!riskAccepted || everyLaunch)
 
             LaunchedEffect(model.keepScreenOn) { activity.setKeepScreenOn(model.keepScreenOn) }
+            val orientation by Prefs.string("screen.orientation", "portrait")
+            LaunchedEffect(orientation) { activity.setOrientation(orientation) }
 
             when {
                 needsNotice -> RiskNotice(Modifier.fillMaxSize()) { riskAccepted = true; noticeDone = true }

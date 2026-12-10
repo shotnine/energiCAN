@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -129,6 +131,7 @@ import io.github.shotnine.energican.model.RideLayout
 import io.github.shotnine.energican.model.RideModes
 import io.github.shotnine.energican.model.SignalDef
 import io.github.shotnine.energican.model.SignalRole
+import io.github.shotnine.energican.model.SignalStore
 import io.github.shotnine.energican.model.Units
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -501,6 +504,7 @@ private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -
     val items = RideLayout.items(layoutOrder, pinned)
     val hidden = layoutHidden.split(",").filter { it.isNotBlank() }.toSet()
     val power = model.currentPowerKW
+    var socCheck by remember { mutableStateOf(false) }
 
     fun toggleHidden(id: String) {
         layoutHidden = (if (id in hidden) hidden - id else hidden + id).sorted().joinToString(",")
@@ -520,7 +524,7 @@ private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -
         Box(modifier.onHold { menu = true }) {
             RideBlock(model, id, power)
             BlockMenu(model, id, menu, { menu = false }, widths, { widths = it }, onRearrange = { setEditing(true) },
-                onHide = { toggleHidden(id) }, onRemove = { unpin(id) })
+                onHide = { toggleHidden(id) }, onRemove = { unpin(id) }, onCheckSoc = { socCheck = true })
         }
     }
 
@@ -558,7 +562,8 @@ private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -
             }
             TextButton({ layoutOrder = ""; layoutHidden = "" }) { Text("Reset layout") }
         } else {
-            RideLayout.rows(items.filter { it !in hidden }, widths).forEach { row ->
+            @Composable
+            fun rowView(row: List<String>) {
                 if (row.size == 1 && !row[0].startsWith("sig:")) {
                     holdable(row[0], Modifier.fillMaxWidth())
                 } else {
@@ -573,6 +578,26 @@ private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -
                     }
                 }
             }
+            val rows = RideLayout.rows(items.filter { it !in hidden }, widths)
+            val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val columns by Prefs.int("landscape.columns", 2)
+            if (landscape && columns > 1 && rows.size > 1) {
+                // Landscape: columns side by side, speed and the blocks above it in the first.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    RideLayout.landscapeColumns(rows, columns).forEach { col ->
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) { col.forEach { rowView(it) } }
+                    }
+                }
+            } else {
+                rows.forEach { rowView(it) }
+            }
+        }
+    }
+    if (socCheck) {
+        androidx.compose.ui.window.Dialog({ socCheck = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = Color.Black) {
+                BatteryCheckScreen(model) { socCheck = false }
+            }
         }
     }
 }
@@ -586,11 +611,15 @@ private fun blockName(model: AppModel, id: String) =
 /** The hold menu on a ride-screen block. */
 @Composable
 private fun BlockMenu(model: AppModel, id: String, expanded: Boolean, onClose: () -> Unit, widths: String, setWidths: (String) -> Unit,
-                      onRearrange: () -> Unit, onHide: () -> Unit, onRemove: () -> Unit) {
+                      onRearrange: () -> Unit, onHide: () -> Unit, onRemove: () -> Unit, onCheckSoc: () -> Unit = {}) {
     var speedSource by Prefs.string("speedSource", "dash")
     DropdownMenu(expanded, onClose) {
         DropdownMenuItem(text = { Text("Rearrange screen") }, leadingIcon = { Icon(Icons.Default.Dashboard, null) },
             onClick = { onClose(); onRearrange() })
+        if (id == "battery") {
+            DropdownMenuItem(text = { Text("Check battery % against the dash") }, leadingIcon = { Icon(Icons.Default.BatteryChargingFull, null) },
+                onClick = { onClose(); onCheckSoc() })
+        }
         if (id == "speed") {
             HorizontalDivider()
             AppModel.speedSources.forEach { (k, name) ->
@@ -1453,7 +1482,7 @@ private fun SignalTile(def: SignalDef, reading: io.github.shotnine.energican.mod
             if (!def.verified) Icon(Icons.Default.HelpOutline, "Unverified", tint = Palette.yellow, modifier = Modifier.size(12.dp))
             if (pinnedMark) { Spacer(Modifier.weight(1f)); Icon(Icons.Default.PushPin, "On ride screen", tint = Palette.drive, modifier = Modifier.size(12.dp)) }
         }
-        val (v, u) = reading?.let { def.display(it.value, useF, useMiles) } ?: ("–" to def.display(0.0, useF, useMiles).second)
+        val (v, u) = reading?.let { def.display(if (def.role == SignalRole.SOC) SignalStore.adjustedSoc(it.value) else it.value, useF, useMiles) } ?: ("–" to def.display(0.0, useF, useMiles).second)
         Row(Modifier.alpha(if (stale) 0.4f else 1f), verticalAlignment = Alignment.Bottom) {
             Text(v, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.alignByBaseline().weight(1f, fill = false))
             Spacer(Modifier.width(4.dp))

@@ -79,6 +79,8 @@ private fun AppModel.snapshotText(scanNote: String): String {
         Triple("Pack current (+ = discharge)", f(signals.value(SignalRole.PACK_CURRENT), 1), "A"),
         Triple("Mains voltage", f(signals.value(SignalRole.MAINS_VOLTAGE), 0), "V"),
         Triple("SOC", f(signals.value(SignalRole.SOC), 1), "%"),
+        Triple("SOC from the BMS (0x200, before offset)", f(signals.rawValue(SignalRole.SOC), 0), "%"),
+        Triple("SOC offset setting", SignalStore.socOffset.toString(), "%"),
         Triple("AC setpoint committed (0x10A)", f(s.acCommittedA, 1), "A"),
         Triple("AC selected (0x121)", s.acSelectedA?.toString() ?: "", "A"),
         Triple("AC ceiling (0x121)", s.acCeilingA?.toString() ?: "", "A"),

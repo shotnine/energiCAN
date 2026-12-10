@@ -223,10 +223,22 @@ final class SignalStore: ObservableObject {
         if live != readings { readings = live }
     }
 
+    /// The value for a role. State of charge has the "SOC offset" setting added, so the app can
+    /// match the bike's dash; `rawValue(for:)` gives what the bike sent.
     func value(for role: SignalRole) -> Double? {
+        guard let v = rawValue(for: role) else { return nil }
+        return role == .soc ? Self.adjustedSOC(v) : v
+    }
+
+    func rawValue(for role: SignalRole) -> Double? {
         guard let def = signals.first(where: { $0.role == role }) else { return nil }
         return readings[def.id]?.value
     }
+
+    /// Settings → Battery %: added to the BMS state of charge (whole %, may be negative).
+    static let socOffsetKey = "soc.offset"
+    static var socOffset: Double { Double(UserDefaults.standard.integer(forKey: socOffsetKey)) }
+    static func adjustedSOC(_ raw: Double) -> Double { min(max(raw + socOffset, 0), 100) }
 
     func value(named name: String) -> Double? {
         guard let def = signals.first(where: { $0.name == name }) else { return nil }

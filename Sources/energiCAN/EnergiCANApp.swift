@@ -3,6 +3,7 @@ import UserNotifications
 
 @main
 struct EnergiCANApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
 
     init() {
@@ -28,6 +29,33 @@ struct EnergiCANApp: App {
                 .environmentObject(model.abrp)
                 .preferredColorScheme(.dark)
                 .tint(.green)
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        ScreenOrientation.mask
+    }
+}
+
+/// Settings → Screen: portrait only (default), turn with the phone, or landscape only.
+enum ScreenOrientation {
+    static let key = "screen.orientation"
+
+    static var mask: UIInterfaceOrientationMask {
+        switch UserDefaults.standard.string(forKey: key) ?? "portrait" {
+        case "auto": .allButUpsideDown
+        case "landscape": .landscape
+        default: .portrait
+        }
+    }
+
+    /// Re-reads the setting and rotates the screen now if it has to.
+    @MainActor static func apply() {
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for w in scene.windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         }
     }
 }

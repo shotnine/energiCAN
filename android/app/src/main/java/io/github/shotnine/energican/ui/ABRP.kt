@@ -49,6 +49,8 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
     var apiKey by Prefs.string("abrp.apiKey", "")
     var sendGPS by Prefs.bool("abrp.gps", true)
     var carModel by Prefs.string("abrp.carModel", "")
+    var adjustedSoc by Prefs.bool("abrp.adjustedSOC", false)
+    val socOffset by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0)
     var preview by remember { mutableStateOf<String?>(null) }
     val uri = LocalUriHandler.current
     val abrp = model.abrp
@@ -79,8 +81,9 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
                 LockedSecret("ABRP API key", apiKey) { apiKey = it }
                 ActionRow("Get a free API key") { uri.openUri(ABRPUploader.KEYS_URL) }
             }
-            Group(footer = "Location uses the phone's GPS while the app is connected. The ABRP app adds its own location when it's open, so you can leave this off. The car model code is only needed if ABRP doesn't already know which bike the token belongs to.") {
+            Group(footer = "Location uses the phone's GPS while the app is connected. The ABRP app adds its own location when it's open, so you can leave this off. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. SOC with offset sends the state of charge with the Battery % offset from Settings (closer to the dash) instead of the battery's own value; energy left follows it.") {
                 SwitchRow("Include phone location", sendGPS) { sendGPS = it }
+                SwitchRow("Send SOC with offset (%+d %%)".format(socOffset), adjustedSoc) { adjustedSoc = it }
                 OutlinedTextField(carModel, { carModel = it.trim() }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     label = { Text("ABRP car model code (optional)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))

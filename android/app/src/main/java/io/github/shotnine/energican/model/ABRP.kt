@@ -44,7 +44,8 @@ class ABRPUploader(private val model: AppModel) {
             fun fresh(role: SignalRole): Double? {
                 val def = s.definition(role) ?: return null
                 val r = s.readings[def.id] ?: return null
-                return if (now - r.time < MAX_AGE && r.value.isFinite()) r.value else null
+                if (now - r.time >= MAX_AGE || !r.value.isFinite()) return null
+                return if (role == SignalRole.SOC && Prefs.bool("abrp.adjustedSOC", false).value) SignalStore.adjustedSoc(r.value) else r.value
             }
             val soc = fresh(SignalRole.SOC) ?: return null
             val session = model.charging.state.session

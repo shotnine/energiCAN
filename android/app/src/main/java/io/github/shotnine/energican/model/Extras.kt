@@ -619,6 +619,33 @@ object RideLayout {
         (stored.split(",").filter { it.isNotBlank() && !it.startsWith("$id=") } + "$id=$n").joinToString(",")
 
     /** Built-in blocks alone; runs of pinned signals packed into rows while they fit. */
+    /** Landscape: splits the rows into [count] columns of roughly equal (estimated) height,
+     *  keeping the speed and every block above it in the first column. */
+    fun landscapeColumns(rows: List<List<String>>, count: Int): List<List<List<String>>> {
+        fun weight(row: List<String>) = when (row.firstOrNull()) {
+            "speed" -> 4.0
+            "cells", "spreadLog" -> 3.0
+            "rangeAtSpeeds", "range", "power" -> 1.5
+            else -> 1.0
+        }
+        val n = count.coerceIn(1, maxOf(1, rows.size))
+        val speedRow = rows.indexOfFirst { "speed" in it }.coerceAtLeast(0)
+        val total = rows.sumOf { weight(it) }
+        val cols = mutableListOf(mutableListOf<List<String>>())
+        var height = 0.0
+        rows.forEachIndexed { i, r ->
+            val w = weight(r)
+            val left = rows.size - i
+            val colsLeft = n - cols.size
+            val full = height + w / 2 > total / n
+            if (cols.last().isNotEmpty() && i > speedRow && colsLeft > 0 && (full || left <= colsLeft)) {
+                cols += mutableListOf<List<String>>(); height = 0.0
+            }
+            cols.last() += r; height += w
+        }
+        return cols
+    }
+
     fun rows(items: List<String>, widths: String): List<List<String>> {
         val out = ArrayList<List<String>>()
         var row = ArrayList<String>()
