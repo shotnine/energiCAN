@@ -35,6 +35,7 @@ class AppModel(context: Context) {
     val spreadLog = CellSpreadLog()
     val blinkerAlerts = BlinkerAlerts(context.applicationContext)
     private val liveNote = LiveNotification()
+    val abrp = ABRPUploader(this)
 
     var peakPowerKW by mutableDoubleStateOf(0.0); private set
     var peakRegenKW by mutableDoubleStateOf(0.0); private set
@@ -250,6 +251,8 @@ class AppModel(context: Context) {
         charging.updateEta(signals.value(SignalRole.SOC), currentPowerKW, signals.value(SignalRole.PACK_VOLTAGE),
             signals.value(SignalRole.MAINS_VOLTAGE), ChargePlanner.chargeKWh)
         liveNote.update(this)
+        rides.wantLocation(abrp.configured && abrp.sendLocation && demo == null && (dashboardStreaming || transport.isReady))
+        abrp.tick()
         trip.tick(signals.value(SignalRole.ODOMETER), currentPowerKW, currentSpeedKmh, signals.value(SignalRole.SOC), charging.state.session.charging, 0.2)
         if (demo == null && nowSec() - lastTripSave > 15) saveTrip()
         recent.add(currentSpeedKmh, currentPowerKW)

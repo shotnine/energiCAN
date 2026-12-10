@@ -51,6 +51,9 @@ class RideTracker(private val context: Context) {
 
     private val lm = context.getSystemService(LocationManager::class.java)
     private var lastLocation: Location? = null
+    /** Latest good GPS fix, during a ride or while ABRP live data wants the location. */
+    var lastFix: Location? = null; private set
+    private var locationForABRP = false
     private var lastEnergyTick: Double? = null
     private val file get() = File(context.filesDir, "rides.json")
     private val listener = LocationListener { handle(it) }
@@ -63,17 +66,29 @@ class RideTracker(private val context: Context) {
         active = Ride(start = now, end = now, socStart = soc, socEnd = soc)
         lastLocation = null
         lastEnergyTick = null
-        runCatching { lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 5f, listener, Looper.getMainLooper()) }
+        if (!locationForABRP) runCatching { lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 5f, listener, Looper.getMainLooper()) }
     }
 
     fun stop(soc: Double?) {
         val ride = active ?: return
-        runCatching { lm?.removeUpdates(listener) }
+        if (!locationForABRP) runCatching { lm?.removeUpdates(listener) }
         val done = ride.copy(end = System.currentTimeMillis(), socEnd = soc ?: ride.socEnd)
         history = listOf(done) + history
         active = null
         currentSpeedKmh = 0.0
         save()
+    }
+
+    /** Keeps GPS running outside rides while ABRP live data is being sent. */
+    fun wantLocation(forABRP: Boolean) {
+        if (forABRP == locationForABRP) return
+        locationForABRP = forABRP
+        if (forABRP) {
+            if (active == null) runCatching { lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 5f, listener, Looper.getMainLooper()) }
+        } else if (active == null) {
+            runCatching { lm?.removeUpdates(listener) }
+            lastFix = null
+        }
     }
 
     fun delete(ride: Ride) { history = history.filter { it.id != ride.id }; save() }
@@ -95,8 +110,9 @@ class RideTracker(private val context: Context) {
     }
 
     private fun handle(loc: Location) {
-        var ride = active ?: return
         if (!loc.hasAccuracy() || loc.accuracy >= 30) return
+        lastFix = loc
+        var ride = active ?: return
         val speed = maxOf(0f, loc.speed) * 3.6
         currentSpeedKmh = speed
         lastLocation?.let { last ->

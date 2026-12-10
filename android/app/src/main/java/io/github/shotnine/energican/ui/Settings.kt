@@ -54,6 +54,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     when (nav.top) {
         "signals" -> { SignalsList(model, nav); return }
         "logs" -> { LogsScreen(model) { nav.pop() }; return }
+        "abrp" -> { ABRPScreen(model) { nav.pop() }; return }
         "notice" -> { Column { Bar("Safety notice", { nav.pop() }); RiskNotice() }; return }
         "screen:sniffer", "screen:rides", "screen:diagnostics" -> {
             val sub = remember(nav.top) { Nav() }
@@ -328,6 +329,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
             Group("Data") {
                 ValueRow("Signal map", "${model.signals.signals.size}  ›") { nav.push("signals") }
                 ValueRow("Recorded logs", "›") { nav.push("logs") }
+                ValueRow("ABRP live data", (if (Prefs.bool("abrp.enabled", false).value) "On" else "Off") + "  ›") { nav.push("abrp") }
             }
             Group("Charging", "Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks.") {
                 SwitchRow("Charging controls", chargeOn) {
