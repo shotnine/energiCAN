@@ -55,7 +55,11 @@ jobs:
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
           xcodebuild archive -project AppStore/energiCAN.xcodeproj -scheme energiCAN \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/energiCAN.xcarchive" \
-            DEVELOPMENT_TEAM="$TEAM_ID" MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" | tail -40
+            DEVELOPMENT_TEAM="$TEAM_ID" MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -40
+          # The archive is built unsigned: signing it here made Apple issue a new development
+          # certificate on every run (the runner keeps none), until the account hit its limit.
+          # The export below signs with Xcode's cloud-managed distribution certificate instead.
           /usr/libexec/PlistBuddy -c "Add :teamID string $TEAM_ID" AppStore/ExportOptions.plist
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/energiCAN.xcarchive" \
             -exportOptionsPlist AppStore/ExportOptions.plist -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}" | tail -40
