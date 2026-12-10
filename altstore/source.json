@@ -15,7 +15,7 @@
       "bundleIdentifier": "com.shotnine.energican",
       "developerName": "shotnine",
       "subtitle": "Live dashboard for Energica motorcycles",
-      "localizedDescription": "A live dashboard for Energica motorcycles over a Bluetooth OBD dongle.\n\n• Ride screen: speed, power, consumption, range (including range at set speeds), battery and cell data, turn-signal arrows with optional click sound and forgotten-signal alarms, tilt and trip pages, named trip counters with reminders, rearrangeable layout.\n• Charging: live charge view, optional charge current / limit / stop controls, balance assist and a cell-spread goal.\n• Battery alerts with optional ride-mode switching, parked-idle reminder, cell-spread records.\n• CAN sniffer, signal mapper, recorder and diagnostics.\n\nUnofficial: not made, endorsed or supported by Energica. Commands to the bike are community-researched and off by default. Use at your own risk.\n\nFree Apple ID: the Lock Screen Live Activity is a widget extension and uses a second of your 3 app IDs. When AltStore or SideStore asks about app extensions while installing, choose to remove them unless you have a spare app ID. energiCAN works fully without the extension; only the Live Activity is missing. Or install energiCAN-<version>-no-widget.ipa from the GitHub release.",
+      "localizedDescription": "A live dashboard for Energica motorcycles over a Bluetooth OBD dongle.\n\n• Ride screen: speed, power, consumption, range (including range at set speeds), battery and cell data, turn-signal arrows with optional click sound and forgotten-signal alarms, tilt and trip pages, named trip counters with reminders, rearrangeable layout.\n• Charging: live charge view, optional charge current / limit / stop controls, balance assist and a cell-spread goal.\n• Battery alerts with optional ride-mode switching, parked-idle reminder, cell-spread records.\n• CAN sniffer, signal mapper, recorder and diagnostics.\n\nUnofficial: not made, endorsed or supported by Energica. Commands to the bike are community-researched and off by default. Use at your own risk.\n\nThis AltStore / SideStore build leaves out the Lock Screen Live Activity (a widget extension that needs a second app ID), so it installs with a free Apple ID. Everything else is the same. The full build with the Live Activity is on GitHub and TestFlight.",
       "iconURL": "https://raw.githubusercontent.com/shotnine/energiCAN/main/Support/AppIcon.png",
       "tintColor": "#30D158",
       "category": "utilities",
@@ -25,36 +25,36 @@
           "version": "1.0.23",
           "buildVersion": "44",
           "date": "2026-12-09",
-          "localizedDescription": "- **ABRP live data** (Settings → Data → ABRP live data): sends the bike's charge level, power, speed, charging/DC/parked state, pack voltage and current, battery temperature, odometer, range and energy left to A Better Route Planner every 5 seconds while connected, so ABRP plans with the bike's real state of charge.\n  1. In ABRP: your vehicle's settings → Live data → Generic → copy the token, paste it in energiCAN.\n  2. Get a free telemetry API key on the ABRP website (API keys → Telemetry; link in the app) and paste it too.\n  - Optional: include the phone's location (while the app is in use) and an ABRP car model code.\n  - \"Show what would be sent\" previews the data; \"Send one point now\" tests the setup. Demo data is never sent.\n- Android: same feature (the app now has the Internet permission, used only for ABRP live data).\n- Build 44 (iOS): Settings now starts with Connection, Ride modes, Charging, Data and ABRP.\n\nFree Apple ID: when asked about app extensions, remove them unless you have a spare app ID. The extension is only the Lock Screen Live Activity.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.23/energiCAN-1.0.23.ipa",
-          "size": 6303521,
+          "localizedDescription": "- **ABRP live data** (Settings → Data → ABRP live data): sends the bike's charge level, power, speed, charging/DC/parked state, pack voltage and current, battery temperature, odometer, range and energy left to A Better Route Planner every 5 seconds while connected, so ABRP plans with the bike's real state of charge.\n  1. In ABRP: your vehicle's settings → Live data → Generic → copy the token, paste it in energiCAN.\n  2. Get a free telemetry API key on the ABRP website (API keys → Telemetry; link in the app) and paste it too.\n  - Optional: include the phone's location (while the app is in use) and an ABRP car model code.\n  - \"Show what would be sent\" previews the data; \"Send one point now\" tests the setup. Demo data is never sent.\n- Android: same feature (the app now has the Internet permission, used only for ABRP live data).\n- Build 44 (iOS): Settings now starts with Connection, Ride modes, Charging, Data and ABRP.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.23/energiCAN-1.0.23-no-widget.ipa",
+          "size": 6252214,
           "minOSVersion": "17.0"
         },
         {
           "version": "1.0.21",
           "buildVersion": "41",
           "date": "2026-12-08",
-          "localizedDescription": "- Charge finish card: shows the bike's own estimate (\"Bike's estimate to 100 %\", DC: to 80 %), without the dash's 9 h 59 min cap. It matches the dash within a couple of minutes on AC (energy ÷ wall power). Hold the card → \"Match the dash…\" fine-tunes it.\n- Charge power cycles Battery → Charger → Wall.\n- Last charge estimate also keeps the other rate (current vs average) and the bike's estimate. Tap it to switch rates, hold to clear.\n- Charge controls enable within a few seconds of connecting or plugging in (previously up to about a minute). No effect on refresh rates while riding.\n- All signals: no longer jumps between Ride and Charge during a snapshot or while open.\n- Charge planner: \"Slow down near the top\" is now optional.\n- Turn signal clicks can start only after the signal has been on a set time (Settings).\n- 3D bike: two fingers turn the view (twist on iPhone; twist or slide on Android) without changing lean or pitch.\n- The safety notice now shows at every launch until you turn that off on the notice.\n\nFree Apple ID: when asked about app extensions, remove them unless you have a spare app ID. The extension is only the Lock Screen Live Activity.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.21/energiCAN-1.0.21.ipa",
-          "size": 6187705,
+          "localizedDescription": "- Charge finish card: shows the bike's own estimate (\"Bike's estimate to 100 %\", DC: to 80 %), without the dash's 9 h 59 min cap. It matches the dash within a couple of minutes on AC (energy ÷ wall power). Hold the card → \"Match the dash…\" fine-tunes it.\n- Charge power cycles Battery → Charger → Wall.\n- Last charge estimate also keeps the other rate (current vs average) and the bike's estimate. Tap it to switch rates, hold to clear.\n- Charge controls enable within a few seconds of connecting or plugging in (previously up to about a minute). No effect on refresh rates while riding.\n- All signals: no longer jumps between Ride and Charge during a snapshot or while open.\n- Charge planner: \"Slow down near the top\" is now optional.\n- Turn signal clicks can start only after the signal has been on a set time (Settings).\n- 3D bike: two fingers turn the view (twist on iPhone; twist or slide on Android) without changing lean or pitch.\n- The safety notice now shows at every launch until you turn that off on the notice.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.21/energiCAN-1.0.21-no-widget.ipa",
+          "size": 6136398,
           "minOSVersion": "17.0"
         },
         {
           "version": "1.0.20",
           "buildVersion": "40",
           "date": "2026-12-08",
-          "localizedDescription": "- All signals → Export snapshot: saves a date- and time-stamped file with every signal, the app's charge figures and the latest raw frame of every CAN ID, then opens the share sheet. \"With full bus scan\" (~30 s) also sweeps every CAN ID the app normally ignores. Handy for comparing with the dash.\n\nFree Apple ID: when asked about app extensions, remove them unless you have a spare app ID. The extension is only the Lock Screen Live Activity.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.20/energiCAN-1.0.20.ipa",
-          "size": 6102745,
+          "localizedDescription": "- All signals → Export snapshot: saves a date- and time-stamped file with every signal, the app's charge figures and the latest raw frame of every CAN ID, then opens the share sheet. \"With full bus scan\" (~30 s) also sweeps every CAN ID the app normally ignores. Handy for comparing with the dash.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.20/energiCAN-1.0.20-no-widget.ipa",
+          "size": 6051438,
           "minOSVersion": "17.0"
         },
         {
           "version": "1.0.19",
           "buildVersion": "39",
           "date": "2026-12-08",
-          "localizedDescription": "- Exit energiCAN button (connect sheet and bottom of Settings): disconnects, ends the Live Activity and closes the app. A Live Activity left behind when the app is swiped away is now cleared.\n- Charge ETA and planner use the energy a charge really takes, about 19.9 kWh for 0–100 % (adjustable in the planner as \"Charge energy\"), so the finish time now lines up with the dash. Battery capacity is still used for range.\n\nFree Apple ID: when asked about app extensions, remove them unless you have a spare app ID. The extension is only the Lock Screen Live Activity.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.19/energiCAN-1.0.19.ipa",
-          "size": 5991385,
+          "localizedDescription": "- Exit energiCAN button (connect sheet and bottom of Settings): disconnects, ends the Live Activity and closes the app. A Live Activity left behind when the app is swiped away is now cleared.\n- Charge ETA and planner use the energy a charge really takes, about 19.9 kWh for 0–100 % (adjustable in the planner as \"Charge energy\"), so the finish time now lines up with the dash. Battery capacity is still used for range.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.19/energiCAN-1.0.19-no-widget.ipa",
+          "size": 5940078,
           "minOSVersion": "17.0"
         },
         {
@@ -62,8 +62,8 @@
           "buildVersion": "38",
           "date": "2026-12-08",
           "localizedDescription": "- Charge screen: tap the power figure to switch between Battery (power into the pack) and Charger (the onboard charger's output, AC only). Two decimals now.\n- Charge finish card: tap it to base the estimate on the current rate or on the average since the charge started. The other estimate is shown underneath. The Live Activity, Android notification and saved estimate follow your choice.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.18/energiCAN-1.0.18.ipa",
-          "size": 5954825,
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.18/energiCAN-1.0.18-no-widget.ipa",
+          "size": 5903518,
           "minOSVersion": "17.0"
         },
         {
@@ -71,8 +71,8 @@
           "buildVersion": "37",
           "date": "2026-12-08",
           "localizedDescription": "- Charge finish card reacts faster: charge power is now averaged over about 15 s instead of a minute, and it jumps to the new value right after a current change.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.17/energiCAN-1.0.17.ipa",
-          "size": 5926889,
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.17/energiCAN-1.0.17-no-widget.ipa",
+          "size": 5875582,
           "minOSVersion": "17.0"
         },
         {
@@ -80,8 +80,8 @@
           "buildVersion": "36",
           "date": "2026-12-08",
           "localizedDescription": "- Charge screen: new \"Charge finish\" card with the estimated time the charge reaches its target.\n- The last estimate is saved automatically. It stays after you disconnect, close the app or ride away, shown as \"Last charge estimate\" with when it was made, the SOC then and AC/DC power. Hold the card to clear it. Demo mode doesn't overwrite it.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.16/energiCAN-1.0.16.ipa",
-          "size": 5926761,
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.16/energiCAN-1.0.16-no-widget.ipa",
+          "size": 5875454,
           "minOSVersion": "17.0"
         },
         {
@@ -89,8 +89,8 @@
           "buildVersion": "35",
           "date": "2026-12-07",
           "localizedDescription": "**New in 1.0.15**\n\n- **Charge progress in the Live Activity.** While the bike is charging, the Lock Screen and Dynamic Island switch to a charge view: battery %, a bar to the charge limit, the charge power, and when the charge should be done, with a countdown. The finish time allows for Balance assist's slower stage above its trigger %. It can be turned off in Settings → Live Activity → Charge progress while charging.\n- **Android:** while charging, the range notification shows \"⚡ Charging 38 % → 100 %\" with a progress bar, and the finish time, time left and charge power when expanded.\n\n**Which IPA?**\n- `energiCAN-1.0.15.ipa` includes the Live Activity widget. With a free Apple ID it uses one more app ID. With a paid certificate in Feather, the provisioning profile must cover the widget too (a wildcard App ID).\n- `energiCAN-1.0.15-no-widget.ipa` is the same app without the widget, so there's no Live Activity. Use it if your signer refuses the version with the widget.\n- `energiCAN-1.0.15.apk` is the Android app.\n- Also on TestFlight.",
-          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.15/energiCAN-1.0.15.ipa",
-          "size": 5872057,
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.15/energiCAN-1.0.15-no-widget.ipa",
+          "size": 5820750,
           "minOSVersion": "17.0"
         },
         {

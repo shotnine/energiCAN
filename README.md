@@ -57,10 +57,10 @@ https://raw.githubusercontent.com/shotnine/energiCAN/main/altstore/source.json
 In AltStore or SideStore: **Browse → Sources → +**, paste the URL above.
 
 > [!NOTE]
-> **Free Apple ID:** the Lock Screen Live Activity is a widget extension and uses a second of your
-> 3 app IDs. When AltStore or SideStore asks about app extensions during install, choose to remove
-> them unless you have a spare app ID. Everything else works without it. Every release also has an
-> `energiCAN-<version>-no-widget.ipa` with the extension already removed.
+> The AltStore / SideStore source installs `energiCAN-<version>-no-widget.ipa`: the app without the
+> Lock Screen Live Activity, whose widget extension needs a second app ID and made installs fail on
+> free Apple IDs. Everything else is the same. For the Live Activity, use TestFlight or sideload the
+> full `energiCAN-<version>.ipa`.
 
 **iPhone, other sideloading:** download the latest `.ipa` from [Releases](../../releases) and
 sideload it (for example with [xtool](https://github.com/xtool-org/xtool) or Sideloadly). With a
@@ -134,7 +134,7 @@ an Xcode `.xip` from Apple to build the iOS SDK (`xtool setup`).
 ```sh
 ./build.sh          # bumps the version, builds a release IPA → xtool/energiCAN-<version>.ipa
 ./build.sh --same   # rebuild without bumping
-./release.sh notes.md   # GitHub release with the IPA + update altstore/source.json
+./release.sh notes.md   # GitHub release with the IPA + no-widget IPA, update altstore/source.json
 xtool dev           # build and install on a USB-connected iPhone
 ```
 

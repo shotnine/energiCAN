@@ -3,7 +3,9 @@
 
     update_source.py <version> <build> <ipa path> <notes file>
 
-The download URL points at the GitHub release asset energiCAN-<version>.ipa under tag v<version>.
+The download URL points at the GitHub release asset energiCAN-<version>-no-widget.ipa under tag
+v<version>: the AltStore / SideStore build leaves out the Live Activity widget extension, which needs
+a second app ID and made installs fail on free Apple IDs. <ipa path> is that no-widget IPA.
 """
 import datetime, json, os, sys
 
@@ -13,10 +15,7 @@ path = os.path.join(here, "source.json")
 
 version, build, ipa, notes_file = sys.argv[1:5]
 notes = open(notes_file).read().strip()
-# Shown in AltStore's update prompt, so free-account users see it every time.
-WIDGET_NOTE = ("Free Apple ID: when asked about app extensions, remove them unless you have a spare app ID. "
-               "The extension is only the Lock Screen Live Activity.")
-version_notes = notes + "\n\n" + WIDGET_NOTE if notes else WIDGET_NOTE
+version_notes = notes or "New version"
 src = json.load(open(path))
 app = src["apps"][0]
 app["versions"] = [v for v in app["versions"] if v["version"] != version]
@@ -25,7 +24,7 @@ app["versions"].insert(0, {
     "buildVersion": build,
     "date": datetime.date.today().isoformat(),
     "localizedDescription": version_notes,
-    "downloadURL": f"https://github.com/{REPO}/releases/download/v{version}/energiCAN-{version}.ipa",
+    "downloadURL": f"https://github.com/{REPO}/releases/download/v{version}/energiCAN-{version}-no-widget.ipa",
     "size": os.path.getsize(ipa),
     "minOSVersion": "17.0",
 })
