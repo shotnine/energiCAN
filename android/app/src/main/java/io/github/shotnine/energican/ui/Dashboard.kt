@@ -773,33 +773,50 @@ private fun RangeAtSpeeds(model: AppModel) {
     }
 }
 
-/** Highest cell spread on record; tap for the daily history. */
+/** Cell spread on record: highest (at rest, under load, today) and, if that log is on, the lowest
+ *  at rest (best, today). Tap for the daily history. Hidden when both logs are off. */
 @Composable
 private fun SpreadRecordCard(model: AppModel) {
     val log = model.spreadLog
     val s = log.store
+    val logMax by Prefs.bool("spreadLog.max", true)
+    val logMin by Prefs.bool("spreadLog.min", false)
     var history by remember { mutableStateOf(false) }
+    if (!logMax && !logMin) return
     Column(Modifier.fillMaxWidth().background(Palette.card, RoundedCornerShape(18.dp)).clickable { history = true }.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Highest cell spread", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (logMax && logMin) "Cell spread" else if (logMax) "Highest cell spread" else "Lowest cell spread",
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Icon(Icons.Default.ChevronRight, null, tint = Palette.dim)
         }
-        Spacer(Modifier.height(8.dp))
-        Row {
-            SpreadEntry("At rest", s.rest, Modifier.weight(1f))
-            SpreadEntry("Under load", s.load, Modifier.weight(1f))
-            SpreadEntry("Today", log.today, Modifier.weight(1f))
+        if (logMax) {
+            if (logMin) Footnote("Highest", modifier = Modifier.padding(top = 6.dp))
+            Spacer(Modifier.height(if (logMin) 2.dp else 8.dp))
+            Row {
+                SpreadEntry("At rest", s.rest, Modifier.weight(1f))
+                SpreadEntry("Under load", s.load, Modifier.weight(1f))
+                SpreadEntry("Today", log.today, Modifier.weight(1f))
+            }
+        }
+        if (logMin) {
+            if (logMax) Footnote("Lowest (at rest)", modifier = Modifier.padding(top = 10.dp))
+            Spacer(Modifier.height(if (logMax) 2.dp else 8.dp))
+            Row {
+                SpreadEntry(if (logMax) "Best" else "Best at rest", s.restMin, Modifier.weight(1f), colour = false)
+                SpreadEntry("Today", log.todayMin, Modifier.weight(1f), colour = false)
+                Spacer(Modifier.weight(1f))
+            }
         }
     }
     if (history) SpreadHistory(model) { history = false }
 }
 
 @Composable
-private fun SpreadEntry(title: String, e: io.github.shotnine.energican.model.CellSpreadLog.Entry?, modifier: Modifier) {
+private fun SpreadEntry(title: String, e: io.github.shotnine.energican.model.CellSpreadLog.Entry?, modifier: Modifier, colour: Boolean = true) {
     Column(modifier) {
         Footnote(title)
         Text(e?.let { "${f0(it.mv)} mV" } ?: "–", fontSize = 20.sp, fontWeight = FontWeight.Bold,
-            color = e?.let { if (it.mv >= 50) Palette.hot else if (it.mv >= 25) Palette.high else Color.White } ?: Color.White)
+            color = e?.takeIf { colour }?.let { if (it.mv >= 50) Palette.hot else if (it.mv >= 25) Palette.high else Color.White } ?: Color.White)
         e?.let { Footnote(DateFormat.getDateInstance(DateFormat.SHORT).format(Date(it.date))) }
     }
 }
@@ -807,6 +824,8 @@ private fun SpreadEntry(title: String, e: io.github.shotnine.energican.model.Cel
 @Composable
 private fun SpreadHistory(model: AppModel, onClose: () -> Unit) {
     val log = model.spreadLog
+    val logMax by Prefs.bool("spreadLog.max", true)
+    val logMin by Prefs.bool("spreadLog.min", false)
     var confirmReset by remember { mutableStateOf(false) }
     fun line(e: io.github.shotnine.energican.model.CellSpreadLog.Entry) = listOfNotNull(e.context, e.soc?.let { "${f0(it)} %" },
         e.powerKW?.let { "${f0(it)} kW" }, DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(e.date))).joinToString(" · ")
@@ -815,18 +834,37 @@ private fun SpreadHistory(model: AppModel, onClose: () -> Unit) {
         title = { Text("Cell spread") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("At rest" to log.store.rest, "Under load" to log.store.load).forEach { (t, e) ->
-                    Row { Text(t, Modifier.weight(1f)); Text(e?.let { "${f0(it.mv)} mV" } ?: "–", fontWeight = FontWeight.Bold) }
-                    e?.let { Footnote(line(it)) }
+                if (logMax) {
+                    Text("Highest", fontWeight = FontWeight.SemiBold)
+                    listOf("At rest" to log.store.rest, "Under load" to log.store.load).forEach { (t, e) ->
+                        Row { Text(t, Modifier.weight(1f)); Text(e?.let { "${f0(it.mv)} mV" } ?: "–", fontWeight = FontWeight.Bold) }
+                        e?.let { Footnote(line(it)) }
+                    }
+                    Footnote("At rest = under 2 kW in or out. Under load the spread widens with voltage sag and doesn't mean imbalance. A reading only counts if it held for two samples.")
+                    HorizontalDivider()
+                    Text("Highest each day", fontWeight = FontWeight.SemiBold)
+                    if (log.store.daily.isEmpty()) Footnote("Nothing recorded yet.")
+                    log.store.daily.forEach { e ->
+                        Row {
+                            Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.date)), Modifier.weight(1f))
+                            Text("${f0(e.mv)} mV", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
-                Footnote("At rest = under 2 kW in or out. Under load the spread widens with voltage sag and doesn't mean imbalance. A reading only counts if it held for two samples.")
-                HorizontalDivider()
-                Text("Highest each day", fontWeight = FontWeight.SemiBold)
-                if (log.store.daily.isEmpty()) Footnote("Nothing recorded yet.")
-                log.store.daily.forEach { e ->
-                    Row {
-                        Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.date)), Modifier.weight(1f))
-                        Text("${f0(e.mv)} mV", fontWeight = FontWeight.Bold)
+                if (logMin) {
+                    if (logMax) HorizontalDivider()
+                    Text("Lowest", fontWeight = FontWeight.SemiBold)
+                    Row { Text("Best at rest", Modifier.weight(1f)); Text(log.store.restMin?.let { "${f0(it.mv)} mV" } ?: "–", fontWeight = FontWeight.Bold) }
+                    log.store.restMin?.let { Footnote(line(it)) }
+                    Footnote("Only counted at rest (under 2 kW in or out), and only if it held for two samples. A low spread after a full charge shows the pack is well balanced.")
+                    HorizontalDivider()
+                    Text("Lowest each day (at rest)", fontWeight = FontWeight.SemiBold)
+                    if (log.store.dailyMin.isEmpty()) Footnote("Nothing recorded yet.")
+                    log.store.dailyMin.forEach { e ->
+                        Row {
+                            Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.date)), Modifier.weight(1f))
+                            Text("${f0(e.mv)} mV", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -1522,7 +1560,7 @@ private fun ChargeFinishCard(model: AppModel) {
             if (!ch.matchDash(mins, model.signals))
                 android.widget.Toast.makeText(ctx, "Couldn't match: needs a charge with a current reading, and on AC a dash time under 9 h 59.", android.widget.Toast.LENGTH_LONG).show()
         }
-    } else if (saved != null) {
+    } else if (saved != null && Prefs.bool("charge.showLastEta", false).value) {
         // Shown on the basis picked now (tap flips it, as on the live card), with the other basis and the
         // bike's own estimate when they were saved too.
         var basis by ch.etaBasisPref

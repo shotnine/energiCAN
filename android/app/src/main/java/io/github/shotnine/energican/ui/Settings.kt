@@ -178,17 +178,23 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 }
                 if (modesOn) SwitchRow("Allow changes while moving", whileMoving) { whileMoving = it }
             }
-            Group("Charging", "Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks.") {
+            Group("Charging", "Lets the Charge view send commands to the bike: set the AC/DC charge current, set the charge limit, and stop a charge. These use the dash's own command frames as captured by the cool-eva project on a 2021 Eva Ribelle; they aren't official Energica tools and may behave differently on other models or firmware. Every send is logged. With \"Ask before each send\" off, current and limit changes go straight to the bike; stopping a charge always asks. Show last charge estimate keeps the last finish time on the Charge screen after unplugging or closing the app (hold it to clear).") {
                 SwitchRow("Charging controls", chargeOn) {
                     guarded(it, Ack("ack.chargeControls", "Turn on charging controls?",
                         "The app will be able to change the charge current, set the charge limit and stop charging. This uses community-researched commands, not an official feature. Use at your own risk.") { chargeOn = true }) { v -> chargeOn = v }
                 }
                 if (chargeOn) SwitchRow("Ask before each send", !skipConfirm) { skipConfirm = !it }
+                var showLastEta by Prefs.bool("charge.showLastEta", false)
+                SwitchRow("Show last charge estimate", showLastEta) { showLastEta = it }
                 if (model.charging.auditFile.exists()) ActionRow("Share charge command log") { shareFile(ctx, model.charging.auditFile) }
             }
-            Group("Data") {
+            Group("Data", "Cell spread logs keep records of the gap between the highest and lowest cell (mV), shown in the cell spread card. Highest: at rest, under load and per day. Lowest: at rest only, best and per day.") {
                 ValueRow("Signal map", "${model.signals.signals.size}  ›") { nav.push("signals") }
                 ValueRow("Recorded logs", "›") { nav.push("logs") }
+                var spreadMax by Prefs.bool("spreadLog.max", true)
+                var spreadMin by Prefs.bool("spreadLog.min", false)
+                SwitchRow("Log highest cell spread", spreadMax) { spreadMax = it }
+                SwitchRow("Log lowest cell spread", spreadMin) { spreadMin = it }
             }
             Group("ABRP", "Sends live data to A Better Route Planner while connected.") {
                 ValueRow("ABRP live data", (if (Prefs.bool("abrp.enabled", false).value) "On" else "Off") + "  ›") { nav.push("abrp") }

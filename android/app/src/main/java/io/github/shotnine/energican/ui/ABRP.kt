@@ -1,6 +1,14 @@
 package io.github.shotnine.energican.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,20 +50,9 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
     var sendGPS by Prefs.bool("abrp.gps", true)
     var carModel by Prefs.string("abrp.carModel", "")
     var preview by remember { mutableStateOf<String?>(null) }
-    val clipboard = LocalClipboardManager.current
     val uri = LocalUriHandler.current
     val abrp = model.abrp
     val keyMissing = apiKey.isBlank() && ABRPUploader.BUILT_IN_API_KEY.isEmpty()
-
-    fun paste(set: (String) -> Unit) { clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let(set) }
-
-    @Composable
-    fun Secret(label: String, value: String, onChange: (String) -> Unit) {
-        OutlinedTextField(value, { onChange(it.trim()) }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            label = { Text(label) }, singleLine = true,
-            visualTransformation = if (value.isEmpty()) VisualTransformation.None else PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
-    }
 
     val status = when {
         !enabled -> "Off"
@@ -74,14 +71,12 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
                 SwitchRow("Send live data to ABRP", enabled) { enabled = it }
             }
             Group("1. Your ABRP token", "In ABRP open your vehicle's settings, choose Live data → Generic (\"Link Generic\"), and copy the token it shows.") {
-                Secret("ABRP token", token) { token = it }
-                ActionRow(if (token.isEmpty()) "Paste token" else "Paste over token") { paste { token = it } }
+                LockedSecret("ABRP token", token) { token = it }
             }
             Group("2. Your API key", if (ABRPUploader.BUILT_IN_API_KEY.isEmpty())
                 "ABRP also needs a telemetry API key. Log in on the ABRP website, open API keys → Telemetry, create a key and paste it here. It's free."
                 else "Optional: leave empty to use energiCAN's own key.") {
-                Secret("ABRP API key", apiKey) { apiKey = it }
-                ActionRow(if (apiKey.isEmpty()) "Paste API key" else "Paste over API key") { paste { apiKey = it } }
+                LockedSecret("ABRP API key", apiKey) { apiKey = it }
                 ActionRow("Get a free API key") { uri.openUri(ABRPUploader.KEYS_URL) }
             }
             Group(footer = "Location uses the phone's GPS while the app is connected. The ABRP app adds its own location when it's open, so you can leave this off. The car model code is only needed if ABRP doesn't already know which bike the token belongs to.") {
@@ -113,3 +108,47 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
             text = { Text(text, fontFamily = FontFamily.Monospace) })
     }
 }
+
+/** A saved secret shown locked (masked, read-only) so it isn't changed by accident. Edit unlocks
+ *  it; Save asks before replacing a saved value with a different one. */
+@Composable
+private fun LockedSecret(title: String, value: String, onSave: (String) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    fun commit() { onSave(draft.trim()); draft = ""; editing = false }
+
+    if (value.isEmpty() || editing) {
+        OutlinedTextField(draft, { draft = it.trim() }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            label = { Text(title) }, singleLine = true,
+            visualTransformation = if (draft.isEmpty()) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
+        ActionRow(if (draft.isEmpty()) "Paste" else "Paste over") {
+            clipboard.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { draft = it }
+        }
+        Row {
+            Box(Modifier.weight(1f)) {
+                ActionRow("Save", enabled = draft.isNotBlank()) {
+                    if (value.isEmpty() || draft.trim() == value) commit() else confirm = true
+                }
+            }
+            if (value.isNotEmpty()) Box(Modifier.weight(1f)) {
+                ActionRow("Cancel", color = Palette.dim) { editing = false; draft = "" }
+            }
+        }
+    } else {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Lock, null, tint = Palette.dim, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(title, Modifier.weight(1f))
+            Text(masked(value), color = Palette.dim, fontFamily = FontFamily.Monospace)
+            TextButton({ draft = value; editing = true }) { Text("Edit") }
+        }
+    }
+    if (confirm) Confirm("Change the $title?", "The saved $title will be replaced. ABRP live data will use the new one from now on.",
+        "Change", true, { confirm = false }) { confirm = false; commit() }
+}
+
+/** Dots and the last 4 characters, so you can tell which one is saved. */
+private fun masked(s: String) = if (s.length <= 4) "•".repeat(s.length) else "••••" + s.takeLast(4)

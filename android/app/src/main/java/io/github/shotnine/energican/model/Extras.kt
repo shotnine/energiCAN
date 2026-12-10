@@ -490,33 +490,59 @@ class CellSpreadLog {
         }
     }
 
-    data class Store(val rest: Entry? = null, val load: Entry? = null, val daily: List<Entry> = emptyList())
+    /** Highest at rest / under load / per day; lowest at rest, ever and per day (optional log). */
+    data class Store(val rest: Entry? = null, val load: Entry? = null, val daily: List<Entry> = emptyList(),
+                     val restMin: Entry? = null, val dailyMin: List<Entry> = emptyList())
+
+    companion object {
+        val logMax get() = Prefs.bool("spreadLog.max", true).value
+        val logMin get() = Prefs.bool("spreadLog.min", false).value
+    }
 
     var store by mutableStateOf(loadStore()); private set
     private var lastSampleTime = 0.0
     private var prevMv: Double? = null
+    private var prevMinMv: Double? = null
     private var lastSave = 0.0
     private var dirty = false
 
     val today: Entry? get() = store.daily.firstOrNull()?.takeIf { sameDay(it.date, System.currentTimeMillis()) }
+    val todayMin: Entry? get() = store.dailyMin.firstOrNull()?.takeIf { sameDay(it.date, System.currentTimeMillis()) }
 
     fun observe(low: Double, high: Double, time: Double, soc: Double?, powerKW: Double?, context: String) {
         if (time == lastSampleTime) return
         lastSampleTime = time
         val mv = (high - low) * 1000
-        if (low <= 2.0 || high >= 4.5 || mv < 0 || mv >= 1000) { prevMv = null; return }
+        if (low <= 2.0 || high >= 4.5 || mv < 0 || mv >= 1000) { prevMv = null; prevMinMv = null; return }
+        val atRest = abs(powerKW ?: 0.0) < 2
         val prev = prevMv
         prevMv = mv
-        if (prev == null) return
-        val sustained = min(mv, prev)
-        val e = Entry(Math.round(sustained).toDouble(), System.currentTimeMillis(), soc, powerKW, context)
         var s = store
-        if (abs(powerKW ?: 0.0) < 2) { if (sustained > (s.rest?.mv ?: -1.0)) s = s.copy(rest = e) }
-        else if (sustained > (s.load?.mv ?: -1.0)) s = s.copy(load = e)
-        val first = s.daily.firstOrNull()
-        s = if (first != null && sameDay(first.date, e.date)) {
-            if (sustained > first.mv) s.copy(daily = listOf(e) + s.daily.drop(1)) else s
-        } else s.copy(daily = (listOf(e) + s.daily).take(60))
+        // Highest: the lower of two readings in a row must beat the record.
+        if (logMax && prev != null) {
+            val sustained = min(mv, prev)
+            val e = Entry(Math.round(sustained).toDouble(), System.currentTimeMillis(), soc, powerKW, context)
+            if (atRest) { if (sustained > (s.rest?.mv ?: -1.0)) s = s.copy(rest = e) }
+            else if (sustained > (s.load?.mv ?: -1.0)) s = s.copy(load = e)
+            val first = s.daily.firstOrNull()
+            s = if (first != null && sameDay(first.date, e.date)) {
+                if (sustained > first.mv) s.copy(daily = listOf(e) + s.daily.drop(1)) else s
+            } else s.copy(daily = (listOf(e) + s.daily).take(60))
+        }
+        // Lowest, at rest only: the higher of two resting readings in a row must beat the record.
+        if (logMin && atRest) {
+            val prevMin = prevMinMv
+            if (prevMin != null) {
+                val sustained = maxOf(mv, prevMin)
+                val e = Entry(Math.round(sustained).toDouble(), System.currentTimeMillis(), soc, powerKW, context)
+                if (sustained < (s.restMin?.mv ?: Double.MAX_VALUE)) s = s.copy(restMin = e)
+                val first = s.dailyMin.firstOrNull()
+                s = if (first != null && sameDay(first.date, e.date)) {
+                    if (sustained < first.mv) s.copy(dailyMin = listOf(e) + s.dailyMin.drop(1)) else s
+                } else s.copy(dailyMin = (listOf(e) + s.dailyMin).take(60))
+            }
+            prevMinMv = mv
+        } else prevMinMv = null
         if (s != store) { store = s; dirty = true }
         if (dirty && nowSec() - lastSave > 30) { save(); lastSave = nowSec() }
     }
@@ -527,14 +553,18 @@ class CellSpreadLog {
         dirty = false
         val s = store
         Prefs.sp.edit().putString("cellSpreadLog", JSONObject().put("rest", s.rest?.toJson() ?: JSONObject.NULL)
-            .put("load", s.load?.toJson() ?: JSONObject.NULL).put("daily", JSONArray(s.daily.map { it.toJson() })).toString()).apply()
+            .put("load", s.load?.toJson() ?: JSONObject.NULL).put("daily", JSONArray(s.daily.map { it.toJson() }))
+            .put("restMin", s.restMin?.toJson() ?: JSONObject.NULL).put("dailyMin", JSONArray(s.dailyMin.map { it.toJson() })).toString()).apply()
     }
 
     private fun loadStore(): Store = runCatching {
         val o = JSONObject(Prefs.sp.getString("cellSpreadLog", null) ?: return Store())
         val d = o.optJSONArray("daily") ?: JSONArray()
+        val dm = o.optJSONArray("dailyMin") ?: JSONArray()
         Store(Entry.fromJson(o.optJSONObject("rest")), Entry.fromJson(o.optJSONObject("load")),
-            (0 until d.length()).mapNotNull { Entry.fromJson(d.getJSONObject(it)) })
+            (0 until d.length()).mapNotNull { Entry.fromJson(d.getJSONObject(it)) },
+            Entry.fromJson(o.optJSONObject("restMin")),
+            (0 until dm.length()).mapNotNull { Entry.fromJson(dm.getJSONObject(it)) })
     }.getOrDefault(Store())
 
     private fun sameDay(a: Long, b: Long): Boolean {
@@ -556,7 +586,7 @@ object RideLayout {
         "modes" -> "Ride mode and regen"; "indicators" -> "Go, kickstand, reverse"; "speed" -> "Speed"
         "power" -> "Power and consumption"; "powerBar" -> "Power bar"; "peaks" -> "Peak power"
         "range" -> "Range, consumption, odometer"; "rangeAtSpeeds" -> "Range at set speeds"; "battery" -> "Battery bar"
-        "cells" -> "Cells and temperatures"; "spreadLog" -> "Highest cell spread"
+        "cells" -> "Cells and temperatures"; "spreadLog" -> "Cell spread records"
         "trip" -> "Trip page"; "counters" -> "Trip counters page"; "tilt" -> "Tilt page"; else -> id
     }
 
