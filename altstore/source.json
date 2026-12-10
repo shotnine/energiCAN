@@ -23,11 +23,11 @@
       "versions": [
         {
           "version": "1.0.23",
-          "buildVersion": "45",
-          "date": "2026-12-09",
-          "localizedDescription": "- **ABRP live data** (Settings → Data → ABRP live data): sends the bike's charge level, power, speed, charging/DC/parked state, pack voltage and current, battery temperature, odometer, range and energy left to A Better Route Planner every 5 seconds while connected, so ABRP plans with the bike's real state of charge.\n  1. In ABRP: your vehicle's settings → Live data → Generic → copy the token, paste it in energiCAN.\n  2. Get a free telemetry API key on the ABRP website (API keys → Telemetry; link in the app) and paste it too.\n  - Optional: include the phone's location (while the app is in use) and an ABRP car model code.\n  - \"Show what would be sent\" previews the data; \"Send one point now\" tests the setup. Demo data is never sent.\n- Android: same feature (the app now has the Internet permission, used only for ABRP live data).\n- Build 44: Settings now starts with Connection, Ride modes, Charging, Data and ABRP.\n- Build 45:\n  - ABRP token and API key lock once saved (shown as ••••last 4). Tap Edit to change; a different value asks before replacing.\n  - Cell spread logs (Settings → Data): \"Log highest cell spread\" (on) and the new \"Log lowest cell spread\" (off; lowest at rest, best and per day). The card is now \"Cell spread records\".\n  - \"Show last charge estimate\" (Settings → Charging), off by default.",
+          "buildVersion": "46",
+          "date": "2026-12-10",
+          "localizedDescription": "- **ABRP live data** (Settings → Data → ABRP live data): sends the bike's charge level, power, speed, charging/DC/parked state, pack voltage and current, battery temperature, odometer, range and energy left to A Better Route Planner every 5 seconds while connected, so ABRP plans with the bike's real state of charge.\n  1. In ABRP: your vehicle's settings → Live data → Generic → copy the token, paste it in energiCAN.\n  2. Get a free telemetry API key on the ABRP website (API keys → Telemetry; link in the app) and paste it too.\n  - Optional: include the phone's location (while the app is in use) and an ABRP car model code.\n  - \"Show what would be sent\" previews the data; \"Send one point now\" tests the setup. Demo data is never sent.\n- Android: same feature (the app now has the Internet permission, used only for ABRP live data).\n- Build 44: Settings now starts with Connection, Ride modes, Charging, Data and ABRP.\n- Build 45:\n  - ABRP token and API key lock once saved (shown as ••••last 4). Tap Edit to change; a different value asks before replacing.\n  - Cell spread logs (Settings → Data): \"Log highest cell spread\" (on) and the new \"Log lowest cell spread\" (off; lowest at rest, best and per day). The card is now \"Cell spread records\".\n  - \"Show last charge estimate\" (Settings → Charging), off by default.\n\n- Build 46:\n  - **SOC offset** (Settings → Battery %): the battery's own SOC can read 1–2 % above the dash. Set an offset (−10 to +10 %) and the app's battery bar, Live Activity, alerts, charge estimates and ride stats use it.\n  - **Check against the dash**: shows the battery's value next to the app's, lets you enter what the dash shows, sets the offset in one tap, and keeps readings at different charge levels to check the gap is constant. Also from holding the battery bar on the ride screen.\n  - **Landscape** (Settings → Screen): Portrait, Turn with phone, or Landscape. The ride screen splits into 1–3 columns in landscape (2 by default).\n  - **ABRP**: new \"Send SOC with offset\" option; off sends the battery's own value as before.",
           "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.23/energiCAN-1.0.23-no-widget.ipa",
-          "size": 6337238,
+          "size": 6612805,
           "minOSVersion": "17.0"
         },
         {
@@ -153,7 +153,7 @@
       "title": "energiCAN 1.0.23",
       "identifier": "release-1.0.23",
       "caption": "ABRP live data** (Settings → Data → ABRP live data): sends the bike's charge level, power, speed, charging/DC/parked sta",
-      "date": "2026-12-09",
+      "date": "2026-12-10",
       "tintColor": "#30D158",
       "appID": "com.shotnine.energican",
       "notify": true,
