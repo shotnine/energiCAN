@@ -23,11 +23,11 @@
       "versions": [
         {
           "version": "1.0.23",
-          "buildVersion": "44",
+          "buildVersion": "45",
           "date": "2026-12-09",
-          "localizedDescription": "- **ABRP live data** (Settings → Data → ABRP live data): sends the bike's charge level, power, speed, charging/DC/parked state, pack voltage and current, battery temperature, odometer, range and energy left to A Better Route Planner every 5 seconds while connected, so ABRP plans with the bike's real state of charge.\n  1. In ABRP: your vehicle's settings → Live data → Generic → copy the token, paste it in energiCAN.\n  2. Get a free telemetry API key on the ABRP website (API keys → Telemetry; link in the app) and paste it too.\n  - Optional: include the phone's location (while the app is in use) and an ABRP car model code.\n  - \"Show what would be sent\" previews the data; \"Send one point now\" tests the setup. Demo data is never sent.\n- Android: same feature (the app now has the Internet permission, used only for ABRP live data).\n- Build 44 (iOS): Settings now starts with Connection, Ride modes, Charging, Data and ABRP.",
+          "localizedDescription": "- **ABRP live data** (Settings → Data → ABRP live data): sends the bike's charge level, power, speed, charging/DC/parked state, pack voltage and current, battery temperature, odometer, range and energy left to A Better Route Planner every 5 seconds while connected, so ABRP plans with the bike's real state of charge.\n  1. In ABRP: your vehicle's settings → Live data → Generic → copy the token, paste it in energiCAN.\n  2. Get a free telemetry API key on the ABRP website (API keys → Telemetry; link in the app) and paste it too.\n  - Optional: include the phone's location (while the app is in use) and an ABRP car model code.\n  - \"Show what would be sent\" previews the data; \"Send one point now\" tests the setup. Demo data is never sent.\n- Android: same feature (the app now has the Internet permission, used only for ABRP live data).\n- Build 44: Settings now starts with Connection, Ride modes, Charging, Data and ABRP.\n- Build 45:\n  - ABRP token and API key lock once saved (shown as ••••last 4). Tap Edit to change; a different value asks before replacing.\n  - Cell spread logs (Settings → Data): \"Log highest cell spread\" (on) and the new \"Log lowest cell spread\" (off; lowest at rest, best and per day). The card is now \"Cell spread records\".\n  - \"Show last charge estimate\" (Settings → Charging), off by default.",
           "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.23/energiCAN-1.0.23-no-widget.ipa",
-          "size": 6252214,
+          "size": 6337238,
           "minOSVersion": "17.0"
         },
         {
