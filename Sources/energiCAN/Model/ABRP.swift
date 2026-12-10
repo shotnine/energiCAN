@@ -1,0 +1,167 @@
+import Foundation
+import CoreLocation
+
+/// Sends live data to A Better Route Planner (ABRP) through the Iternio Telemetry API
+/// (https://api.iternio.com/1/tlm/send), so ABRP can plan with the bike's real state of charge.
+///
+/// The rider copies their "Generic" token from ABRP (vehicle settings → Live data → Generic)
+/// into Settings. Every request also carries the app's telemetry API key from Iternio.
+/// Only read-only figures leave the phone; nothing is ever sent to the bike.
+@MainActor
+final class ABRPUploader: ObservableObject {
+    /// The app's Iternio telemetry API key. Free on request from contact@iternio.com;
+    /// a key entered in Settings ("abrp.apiKey") takes its place.
+    static let builtInAPIKey = ""
+
+    static let endpoint = URL(string: "https://api.iternio.com/1/tlm/send")!
+    /// ABRP asks for one point every 5 s and advises against less than one every 30 s.
+    static let interval: TimeInterval = 5
+    /// Readings older than this are left out (and with no fresh charge level nothing is sent).
+    static let maxAge: TimeInterval = 30
+
+    @Published private(set) var lastStatus: String?
+    @Published private(set) var lastSent: Date?
+    @Published private(set) var lastError: String?
+    @Published private(set) var sentCount = 0
+
+    private var lastAttempt: TimeInterval = 0
+    private var inFlight = false
+
+    private var d: UserDefaults { .standard }
+    var enabled: Bool { d.bool(forKey: "abrp.enabled") }
+    var token: String { (d.string(forKey: "abrp.token") ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    var apiKey: String {
+        let own = (d.string(forKey: "abrp.apiKey") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return own.isEmpty ? Self.builtInAPIKey : own
+    }
+    var sendLocation: Bool { d.object(forKey: "abrp.gps") as? Bool ?? true }
+    var carModel: String { (d.string(forKey: "abrp.carModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Ready to send: switched on, with a token and an API key.
+    var configured: Bool { enabled && !token.isEmpty && !apiKey.isEmpty }
+
+    /// Called from the app's refresh timer. Sends at most every 5 s, only from a real bike.
+    func tick(model: AppModel) {
+        guard configured, model.demo == nil else { return }
+        let now = Date().timeIntervalSince1970
+        guard now - lastAttempt >= Self.interval, !inFlight else { return }
+        guard let tlm = Self.telemetry(model: model, includeLocation: sendLocation, carModel: carModel) else { return }
+        lastAttempt = now
+        send(tlm)
+    }
+
+    /// Sends one point now, from the Settings screen, whatever the timer says.
+    func sendNow(model: AppModel) {
+        guard !token.isEmpty, !apiKey.isEmpty else {
+            lastError = token.isEmpty ? "Add your ABRP token first." : "No API key."
+            return
+        }
+        guard let tlm = Self.telemetry(model: model, includeLocation: sendLocation, carModel: carModel) else {
+            lastError = model.demo != nil ? "Demo data isn't sent to ABRP." : "No charge level from the bike yet."
+            return
+        }
+        guard model.demo == nil else { lastError = "Demo data isn't sent to ABRP."; return }
+        lastAttempt = Date().timeIntervalSince1970
+        send(tlm)
+    }
+
+    /// The telemetry object for one point, in ABRP's units (metric; power and current positive
+    /// when drawing from the pack, negative when charging). Nil without a fresh state of charge.
+    static func telemetry(model: AppModel, includeLocation: Bool, carModel: String) -> [String: Any]? {
+        let s = model.signals
+        let now = Date().timeIntervalSince1970
+        func fresh(_ role: SignalRole) -> Double? {
+            guard let def = s.definition(for: role), let r = s.readings[def.id],
+                  now - r.time < maxAge, r.value.isFinite else { return nil }
+            return r.value
+        }
+        guard let soc = fresh(.soc) else { return nil }
+        let session = model.charging.state.session
+        let charging = session == .ac || session == .dc
+        var t: [String: Any] = [
+            "utc": Int(now),
+            "soc": round1(soc),
+            "is_charging": charging ? 1 : 0,
+            "is_dcfc": session == .dc ? 1 : 0,
+        ]
+        let speed = model.currentSpeedKmh
+        if let speed { t["speed"] = round1(max(0, speed)) }
+        // Parked: not in Go (or the side stand is down) and standing still.
+        let still = (speed ?? 0) < 1
+        t["is_parked"] = charging || (still && (!model.inGo || model.standDown)) ? 1 : 0
+
+        let volts = fresh(.packVoltage), amps = fresh(.packCurrent)
+        if let p = fresh(.power) {
+            t["power"] = round2(p)
+        } else if let volts, let amps {
+            t["power"] = round2(volts * amps / 1000)
+        }
+        if let volts { t["voltage"] = round1(volts) }
+        if let amps { t["current"] = round1(amps) }
+        if let temp = fresh(.batteryTemp) { t["batt_temp"] = round1(temp) }
+        if let odo = fresh(.odometer) { t["odometer"] = round1(odo) }
+        if let range = fresh(.range) { t["est_battery_range"] = round1(range) }
+        let capacity = UserDefaults.standard.object(forKey: "planner.capacity") as? Double ?? 21.5
+        t["capacity"] = capacity
+        if let e = fresh(.residualEnergy), e > 0 {
+            t["soe"] = round2(e)
+        } else {
+            t["soe"] = round2(capacity * soc / 100)
+        }
+        if includeLocation, let fix = model.rides.lastFix, now - fix.timestamp.timeIntervalSince1970 < maxAge {
+            t["lat"] = (fix.coordinate.latitude * 1e6).rounded() / 1e6
+            t["lon"] = (fix.coordinate.longitude * 1e6).rounded() / 1e6
+            if fix.verticalAccuracy >= 0 { t["elevation"] = Int(fix.altitude.rounded()) }
+            if fix.course >= 0, fix.speed > 2 { t["heading"] = Int(fix.course.rounded()) }
+        }
+        if !carModel.isEmpty { t["car_model"] = carModel }
+        return t
+    }
+
+    private static func round1(_ v: Double) -> Double { (v * 10).rounded() / 10 }
+    private static func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+
+    private func send(_ tlm: [String: Any]) {
+        guard let json = try? JSONSerialization.data(withJSONObject: tlm, options: [.sortedKeys]),
+              let jsonText = String(data: json, encoding: .utf8) else { return }
+        var req = URLRequest(url: Self.endpoint)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.setValue("APIKEY \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.httpBody = Self.formBody(["token": token, "tlm": jsonText]).data(using: .utf8)
+        inFlight = true
+        Task {
+            defer { inFlight = false }
+            do {
+                let (data, response) = try await URLSession.shared.data(for: req)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                let status = obj?["status"] as? String
+                if code == 200, status == "ok" {
+                    lastSent = Date()
+                    lastStatus = "ok"
+                    lastError = nil
+                    sentCount += 1
+                } else {
+                    lastStatus = status ?? "HTTP \(code)"
+                    var msg = status.map { "ABRP: \($0)" } ?? "HTTP \(code)"
+                    if let errs = obj?["errors"] { msg += " \(errs)" }
+                    else if code == 401 || code == 403 { msg += " (API key or token rejected)" }
+                    lastError = msg
+                }
+            } catch {
+                lastStatus = "offline"
+                lastError = error.localizedDescription
+            }
+        }
+    }
+
+    static func formBody(_ fields: [String: String]) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return fields.sorted { $0.key < $1.key }
+            .map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }
+            .joined(separator: "&")
+    }
+}

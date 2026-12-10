@@ -336,6 +336,11 @@ struct SettingsView: View {
                         LabeledContent("Signal map", value: "\(signals.signals.count)")
                     }
                     NavigationLink("Recorded logs") { LogsView() }
+                    NavigationLink {
+                        ABRPView()
+                    } label: {
+                        LabeledContent("ABRP live data", value: UserDefaults.standard.bool(forKey: "abrp.enabled") ? "On" : "Off")
+                    }
                 }
                 Section {
                     Toggle("Charging controls", isOn: guarded($charging.enabled, ack: "ack.chargeControls",

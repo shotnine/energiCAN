@@ -19,6 +19,7 @@ final class AppModel: ObservableObject {
     let spreadLog = CellSpreadLog()
     let blinkerAlerts = BlinkerAlerts()
     let liveActivity = RideLiveActivity()
+    let abrp = ABRPUploader()
     /// Frames collected during a snapshot's bus scan (latest per ID, with a count); nil otherwise.
     var snapshotFrames: [UInt32: (frame: CANFrame, count: Int)]?
     /// Progress text while a snapshot is being made.
@@ -300,6 +301,9 @@ final class AppModel: ObservableObject {
                            packVolts: signals.value(for: .packVoltage), mainsVolts: signals.value(for: .mainsVoltage),
                            capacityKWh: ChargePlanner.chargeKWh)
         liveActivity.update(model: self)
+        rides.wantLocation(forABRP: abrp.configured && abrp.sendLocation && demo == nil
+                           && (dashboardStreaming || transport.isReady))
+        abrp.tick(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc
             trip.tick(odo: signals.value(for: .odometer), powerKW: currentPowerKW, speedKmh: currentSpeedKmh,

@@ -25,6 +25,7 @@ struct EnergiCANApp: App {
                 .environmentObject(model.counters)
                 .environmentObject(model.batteryAlerts)
                 .environmentObject(model.spreadLog)
+                .environmentObject(model.abrp)
                 .preferredColorScheme(.dark)
                 .tint(.green)
         }

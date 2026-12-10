@@ -35,6 +35,9 @@ final class RideTracker: NSObject, ObservableObject {
 
     private let manager = CLLocationManager()
     private var lastLocation: CLLocation?
+    /// Latest good GPS fix, during a ride or while ABRP live data wants the location.
+    private(set) var lastFix: CLLocation?
+    private var locationForABRP = false
     private var lastEnergyTick: TimeInterval?
 
     private static var fileURL: URL { URL.documentsDirectory.appending(path: "rides.json") }
@@ -63,13 +66,26 @@ final class RideTracker: NSObject, ObservableObject {
 
     func stop(soc: Double?) {
         guard var ride = active else { return }
-        manager.stopUpdatingLocation()
+        if !locationForABRP { manager.stopUpdatingLocation() }
         ride.end = Date()
         if let soc { ride.socEnd = soc }
         history.insert(ride, at: 0)
         active = nil
         currentSpeedKmh = 0
         save()
+    }
+
+    /// Keeps GPS running outside rides while ABRP live data is being sent.
+    func wantLocation(forABRP on: Bool) {
+        guard on != locationForABRP else { return }
+        locationForABRP = on
+        if on {
+            if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+            manager.startUpdatingLocation()
+        } else if active == nil {
+            manager.stopUpdatingLocation()
+            lastFix = nil
+        }
     }
 
     func delete(at offsets: IndexSet) {
@@ -103,7 +119,9 @@ final class RideTracker: NSObject, ObservableObject {
     }
 
     private func handle(_ loc: CLLocation) {
-        guard var ride = active, loc.horizontalAccuracy >= 0, loc.horizontalAccuracy < 30 else { return }
+        guard loc.horizontalAccuracy >= 0, loc.horizontalAccuracy < 30 else { return }
+        lastFix = loc
+        guard var ride = active else { return }
         let speed = max(0, loc.speed) * 3.6
         currentSpeedKmh = speed
         if let last = lastLocation {
