@@ -23,12 +23,14 @@ struct DashboardView: View {
     @AppStorage("abrp.token") private var abrpToken = ""
     @AppStorage("abrp.apiKey") private var abrpKey = ""
     @AppStorage("abrp.button") private var abrpButton = true
+    @AppStorage("abrp.sendDemo") private var abrpSendDemo = false
 
-    /// The ABRP button shows once live data is set up (on, with a token and a key), and not in demo.
+    /// The ABRP button shows once live data is set up (on, with a token and a key); in a demo only
+    /// if demo data is sent too.
     private var showABRP: Bool {
         let key = abrpKey.trimmingCharacters(in: .whitespaces).isEmpty ? ABRPUploader.builtInAPIKey : abrpKey
         return abrpButton && abrpEnabled && !abrpToken.trimmingCharacters(in: .whitespaces).isEmpty
-            && !key.isEmpty && model.demo == nil
+            && !key.isEmpty && (model.demo == nil || abrpSendDemo)
     }
     @State private var headerHidden = false
     @State private var reveals = 0

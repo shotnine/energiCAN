@@ -12,6 +12,7 @@ struct ABRPView: View {
     @AppStorage("abrp.adjustedSOC") private var adjustedSOC = false
     @AppStorage("abrp.button") private var showButton = true
     @AppStorage("abrp.openOnConnect") private var openOnConnect = false
+    @AppStorage("abrp.sendDemo") private var sendDemo = false
     @AppStorage(SignalStore.socOffsetKey) private var socOffset = 0
     @State private var showPreview = false
 
@@ -23,7 +24,7 @@ struct ABRPView: View {
             } header: {
                 Text("1. Your ABRP token")
             } footer: {
-                Text("In ABRP open your vehicle's settings, choose Live data → Generic (\"Link Generic\"), and copy the token it shows. Paste it here. While energiCAN is connected to the bike it sends the charge level, power, speed, charging state, pack voltage/current, battery temperature, odometer and range to ABRP every 5 seconds. Demo data is never sent.")
+                Text("In ABRP open your vehicle's settings, choose Live data → Generic (\"Link Generic\"), and copy the token it shows. Paste it here. While energiCAN is connected to the bike it sends the charge level, power, speed, charging state, pack voltage/current, battery temperature, odometer and range to ABRP every 5 seconds. Demo data isn't sent unless you turn on Send demo data too.")
             }
 
             Section {
@@ -39,12 +40,13 @@ struct ABRPView: View {
 
             Section {
                 Toggle("Include phone location", isOn: $sendGPS)
+                Toggle("Send demo data too", isOn: $sendDemo)
                 Toggle("Send SOC with offset (\(socOffset > 0 ? "+" : "")\(socOffset) %)", isOn: $adjustedSOC)
                 TextField("ABRP car model code (optional)", text: $carModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: {
-                Text("Location uses the phone's GPS while the app is in use. The ABRP app adds its own location when it's open, so you can leave this off. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. SOC with offset sends the state of charge with the Battery % offset from Settings (closer to the dash) instead of the battery's own value; energy left follows it.")
+                Text("Location uses the phone's GPS while the app is in use. The ABRP app adds its own location when it's open, so you can leave this off. Send demo data too sends a running demo's made-up numbers to ABRP as if they came from the bike: they replace its real charge level there until the bike sends again. Use it only to try ABRP out. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. SOC with offset sends the state of charge with the Battery % offset from Settings (closer to the dash) instead of the battery's own value; energy left follows it.")
             }
 
             Section {
@@ -92,7 +94,7 @@ struct ABRPView: View {
         if !enabled { return "Off" }
         if token.isEmpty { return "Needs token" }
         if effectiveKeyMissing { return "Needs API key" }
-        if model.demo != nil { return "Paused (demo)" }
+        if model.demo != nil, !sendDemo { return "Paused (demo)" }
         if let s = abrp.lastStatus { return s == "ok" ? "Sending" : s }
         return "Waiting for the bike"
     }

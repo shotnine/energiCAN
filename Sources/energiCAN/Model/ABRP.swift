@@ -35,6 +35,10 @@ final class ABRPUploader: ObservableObject {
         let own = (d.string(forKey: "abrp.apiKey") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return own.isEmpty ? Self.builtInAPIKey : own
     }
+    /// "Send demo data too": off by default, so a demo never overwrites the bike's real charge in ABRP.
+    var sendDemo: Bool { d.bool(forKey: "abrp.sendDemo") }
+    /// True when this data may go to ABRP: always from the bike, from a demo only if allowed.
+    func allowed(_ model: AppModel) -> Bool { model.demo == nil || sendDemo }
     var sendLocation: Bool { d.object(forKey: "abrp.gps") as? Bool ?? true }
     var carModel: String { (d.string(forKey: "abrp.carModel") ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -43,7 +47,7 @@ final class ABRPUploader: ObservableObject {
 
     /// Called from the app's refresh timer. Sends at most every 5 s, only from a real bike.
     func tick(model: AppModel) {
-        guard configured, model.demo == nil else { return }
+        guard configured, allowed(model) else { return }
         let now = Date().timeIntervalSince1970
         guard now - lastAttempt >= Self.interval, !inFlight else { return }
         guard let tlm = Self.telemetry(model: model, includeLocation: sendLocation, carModel: carModel) else { return }
@@ -96,10 +100,10 @@ final class ABRPUploader: ObservableObject {
             return
         }
         guard let tlm = Self.telemetry(model: model, includeLocation: sendLocation, carModel: carModel) else {
-            lastError = model.demo != nil ? "Demo data isn't sent to ABRP." : "No charge level from the bike yet."
+            lastError = !allowed(model) ? "Demo data isn't sent to ABRP (see Send demo data too)." : "No charge level yet."
             return
         }
-        guard model.demo == nil else { lastError = "Demo data isn't sent to ABRP."; return }
+        guard allowed(model) else { lastError = "Demo data isn't sent to ABRP (see Send demo data too)."; return }
         lastAttempt = Date().timeIntervalSince1970
         send(tlm)
     }
