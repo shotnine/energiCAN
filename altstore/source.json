@@ -23,11 +23,11 @@
       "versions": [
         {
           "version": "1.0.24",
-          "buildVersion": "47",
+          "buildVersion": "48",
           "date": "2026-12-11",
-          "localizedDescription": "iOS 1.0.24 (47). The Android APK for this version follows later.\n\n**ABRP**\n- ABRP button at the top left of the dashboard once ABRP live data is set up (Settings → ABRP; can be hidden).\n- Optional \"Open ABRP when connected\" (off by default): switches to ABRP once per connection, a few seconds after the bike goes live, but not while it's plugged in.\n\n**Running in the background**\n- When another app is on screen, the app's refresh now runs whenever data arrives from the bike, so ABRP uploads, alerts and the Live Activity keep going.\n- A ride you started keeps recording GPS in the background (iOS shows the blue location pill).\n- Bluetooth state restoration: if iOS closes energiCAN to free memory while connected, it relaunches it in the background and picks the dongle link back up. This doesn't happen after you swipe the app away.\n- Less work in the background (the sniffer list isn't rebuilt).\n\nNot yet tested on the bike.",
+          "localizedDescription": "iOS 1.0.24 (48). The Android APK for this version follows later.\n\n**ABRP**\n- ABRP button at the top left of the dashboard once ABRP live data is set up (Settings → ABRP; can be hidden).\n- Optional \"Open ABRP when connected\" (off by default): switches to ABRP once per connection, a few seconds after the bike goes live, but not while it's plugged in.\n- Demo data still isn't sent to ABRP by default. New option, Send demo data too (Settings → ABRP), sends a running demo's numbers so you can try ABRP without the bike. They replace the real charge level in ABRP until the bike sends again.\n\n**Running in the background**\n- When another app is on screen, the app's refresh now runs whenever data arrives from the bike, so ABRP uploads, alerts and the Live Activity keep going.\n- A ride you started keeps recording GPS in the background (iOS shows the blue location pill).\n- Bluetooth state restoration: if iOS closes energiCAN to free memory while connected, it relaunches it in the background and picks the dongle link back up. This doesn't happen after you swipe the app away.\n- Less work in the background (the sniffer list isn't rebuilt).\n\nNot yet tested on the bike.",
           "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.24/energiCAN-1.0.24-no-widget.ipa",
-          "size": 6689323,
+          "size": 6689363,
           "minOSVersion": "17.0"
         },
         {
@@ -161,7 +161,7 @@
     {
       "title": "energiCAN 1.0.24",
       "identifier": "release-1.0.24",
-      "caption": "iOS 1.0.24 (47). The Android APK for this version follows later.",
+      "caption": "iOS 1.0.24 (48). The Android APK for this version follows later.",
       "date": "2026-12-11",
       "tintColor": "#30D158",
       "appID": "com.shotnine.energican",
