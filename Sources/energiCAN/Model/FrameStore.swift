@@ -56,7 +56,8 @@ final class FrameStore: ObservableObject {
     private var pendingTotal = 0
 
     /// Called by the app's refresh timer.
-    func publish() {
+    /// `lists` false skips rebuilding the sorted list the screens show (in the background).
+    func publish(lists: Bool = true) {
         let now = Date().timeIntervalSince1970
         let dt = max(0.05, now - lastTick)
         for (id, var e) in table {
@@ -71,6 +72,7 @@ final class FrameStore: ObservableObject {
         totalAtLastTick = pendingTotal
         lastTick = now
         totalFrames = pendingTotal
+        guard lists else { return }
         let sorted = table.values.sorted { $0.id < $1.id }
         if sorted != entries { entries = sorted }
     }

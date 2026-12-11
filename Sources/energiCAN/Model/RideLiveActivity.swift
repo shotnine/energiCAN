@@ -69,7 +69,8 @@ final class RideLiveActivity {
             updated: Date())
 
         if activity == nil {
-            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+            // Starting one only works with the app on screen.
+            guard !model.inBackground, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
             activity = try? Activity.request(
                 attributes: RideActivityAttributes(),
                 content: .init(state: state, staleDate: Date().addingTimeInterval(180)))
@@ -98,6 +99,18 @@ final class RideLiveActivity {
         activity = nil
         lastState = nil
         Task { await a.end(nil, dismissalPolicy: .immediate) }
+        #endif
+    }
+
+    /// Takes over a Live Activity left by the previous run (after iOS relaunched the app in the
+    /// background) and ends any others.
+    func adoptLeftover() {
+        #if canImport(ActivityKit)
+        let all = Activity<RideActivityAttributes>.activities
+        activity = all.first
+        lastState = all.first?.content.state
+        lastData = Date().timeIntervalSince1970
+        for a in all.dropFirst() { Task { await a.end(nil, dismissalPolicy: .immediate) } }
         #endif
     }
 

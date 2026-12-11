@@ -10,6 +10,8 @@ struct ABRPView: View {
     @AppStorage("abrp.gps") private var sendGPS = true
     @AppStorage("abrp.carModel") private var carModel = ""
     @AppStorage("abrp.adjustedSOC") private var adjustedSOC = false
+    @AppStorage("abrp.button") private var showButton = true
+    @AppStorage("abrp.openOnConnect") private var openOnConnect = false
     @AppStorage(SignalStore.socOffsetKey) private var socOffset = 0
     @State private var showPreview = false
 
@@ -43,6 +45,16 @@ struct ABRPView: View {
                     .autocorrectionDisabled()
             } footer: {
                 Text("Location uses the phone's GPS while the app is in use. The ABRP app adds its own location when it's open, so you can leave this off. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. SOC with offset sends the state of charge with the Battery % offset from Settings (closer to the dash) instead of the battery's own value; energy left follows it.")
+            }
+
+            Section {
+                Toggle("ABRP button on the dashboard", isOn: $showButton)
+                Toggle("Open ABRP when connected", isOn: $openOnConnect)
+                Button("Open ABRP now") { ABRPUploader.openApp() }
+            } header: {
+                Text("ABRP app")
+            } footer: {
+                Text("The button sits at the top left of the dashboard once live data is set up. Open ABRP when connected switches to ABRP once per connection, a few seconds after the bike goes live, but not while it's plugged in. energiCAN keeps sending in the background while ABRP is on screen.")
             }
 
             Section {

@@ -47,10 +47,14 @@ final class BLETransport: NSObject, ObservableObject {
     private var autoReconnect = false
 
     private static let lastPeripheralKey = "lastPeripheralID"
+    /// Lets iOS relaunch the app in the background when it was closed to free memory while connected
+    /// (or while a reconnect was pending), and hand back the dongle link. Not after the user swipes it away.
+    private static let restoreID = "energican.central"
 
     override init() {
         super.init()
-        central = CBCentralManager(delegate: self, queue: nil)
+        central = CBCentralManager(delegate: self, queue: nil,
+                                   options: [CBCentralManagerOptionRestoreIdentifierKey: Self.restoreID])
     }
 
     var isReady: Bool { state == .ready }
@@ -181,6 +185,16 @@ extension BLETransport: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             switch central.state {
             case .poweredOn:
+                if let p = peripheral, p.state == .connected || p.state == .connecting {
+                    // Handed back by state restoration: carry on with that link.
+                    if p.state == .connected, writeChar == nil {
+                        state = .discovering
+                        p.discoverServices(nil)
+                    } else if p.state == .connecting {
+                        state = .connecting
+                    }
+                    return
+                }
                 state = .idle
                 if wantScan {
                     startScan()
@@ -192,6 +206,20 @@ extension BLETransport: CBCentralManagerDelegate {
             case .unsupported: state = .unsupported
             default: state = .unknown
             }
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        MainActor.assumeIsolated {
+            let last = UserDefaults.standard.string(forKey: Self.lastPeripheralKey)
+            guard let p = restored.first(where: { $0.identifier.uuidString == last }) ?? restored.first else { return }
+            peripherals[p.identifier] = p
+            peripheral = p
+            p.delegate = self
+            autoReconnect = true
+            connectedName = p.name
+            state = p.state == .connected ? .discovering : .connecting
         }
     }
 

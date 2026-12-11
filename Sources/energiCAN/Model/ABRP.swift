@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import UIKit
 
 /// Sends live data to A Better Route Planner (ABRP) through the Iternio Telemetry API
 /// (https://api.iternio.com/1/tlm/send), so ABRP can plan with the bike's real state of charge.
@@ -49,6 +50,44 @@ final class ABRPUploader: ObservableObject {
         lastAttempt = now
         send(tlm)
     }
+
+    // MARK: - Opening the ABRP app
+
+    /// Opens the ABRP app, or ABRP's website when the app isn't installed.
+    static func openApp() {
+        guard let app = URL(string: "abrp://") else { return }
+        UIApplication.shared.open(app) { ok in
+            guard !ok, let web = URL(string: "https://abetterrouteplanner.com/") else { return }
+            UIApplication.shared.open(web)
+        }
+    }
+
+    /// "Open ABRP when connected": off by default.
+    var openOnConnect: Bool { d.bool(forKey: "abrp.openOnConnect") }
+    private var autoOpenDone = false
+    private var liveSince: TimeInterval?
+
+    /// Called from the refresh timer. Opens ABRP once per connection, after the stream has
+    /// gone live and the first point has been sent (or 10 s have passed), with energiCAN on screen.
+    /// Not while the bike is plugged in, when you're more likely checking the charge.
+    func autoOpenIfDue(model: AppModel) {
+        let live = model.dashboardStreaming && model.demo == nil
+        guard live else {
+            if !model.transport.isReady { autoOpenDone = false }
+            liveSince = nil
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        if liveSince == nil { liveSince = now; sentAtLive = sentCount }
+        guard configured, openOnConnect, !autoOpenDone,
+              UIApplication.shared.applicationState == .active else { return }
+        let session = model.charging.state.session
+        guard session != .ac, session != .dc else { autoOpenDone = true; return }
+        guard sentCount > sentAtLive || now - (liveSince ?? now) > 10 else { return }
+        autoOpenDone = true
+        Self.openApp()
+    }
+    private var sentAtLive = 0
 
     /// Sends one point now, from the Settings screen, whatever the timer says.
     func sendNow(model: AppModel) {

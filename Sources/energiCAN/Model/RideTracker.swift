@@ -48,6 +48,9 @@ final class RideTracker: NSObject, ObservableObject {
         manager.activityType = .automotiveNavigation
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = 5
+        // Pausing while stopped never resumes in the background, so a ride would lose the rest of its track.
+        manager.pausesLocationUpdatesAutomatically = false
+        manager.showsBackgroundLocationIndicator = true
         authorization = manager.authorizationStatus
         load()
     }
@@ -61,6 +64,7 @@ final class RideTracker: NSObject, ObservableObject {
                       maxSpeedKmh: 0, energyKWh: nil, regenKWh: nil, socStart: soc, socEnd: soc)
         lastLocation = nil
         lastEnergyTick = nil
+        updateBackgroundPolicy()
         manager.startUpdatingLocation()
     }
 
@@ -72,7 +76,14 @@ final class RideTracker: NSObject, ObservableObject {
         history.insert(ride, at: 0)
         active = nil
         currentSpeedKmh = 0
+        updateBackgroundPolicy()
         save()
+    }
+
+    /// GPS keeps running with another app on screen only while a ride is recorded (iOS shows the
+    /// blue location pill then). ABRP's own location use stays foreground-only: the ABRP app has GPS.
+    private func updateBackgroundPolicy() {
+        manager.allowsBackgroundLocationUpdates = active != nil
     }
 
     /// Keeps GPS running outside rides while ABRP live data is being sent.

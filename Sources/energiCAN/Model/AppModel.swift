@@ -6,6 +6,9 @@ import UIKit
 /// drives the 5 Hz UI refresh.
 @MainActor
 final class AppModel: ObservableObject {
+    /// The one model, created at launch by the app delegate.
+    static let shared = AppModel()
+
     let transport: BLETransport
     let elm: ELM327
     let frames = FrameStore()
@@ -67,13 +70,19 @@ final class AppModel: ObservableObject {
 
         timer = Timer.publish(every: 0.2, on: .main, in: .common)
             .autoconnect()
-            .sink { [unowned self] _ in self.tick() }
+            .sink { [unowned self] _ in self.tickIfDue(minGap: 0.15) }
 
         // A Live Activity from an earlier run can outlive the app: clear it, and end ours if iOS
         // terminates the app (for example when it's swiped away while connected in the background).
-        liveActivity.endAllNow()
+        // A background relaunch (Bluetooth state restoration) keeps the one already on the Lock Screen:
+        // iOS doesn't let an app start a new Live Activity from the background.
+        if inBackground { liveActivity.adoptLeftover() } else { liveActivity.endAllNow() }
         forwarders.append(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)
             .sink { [unowned self] _ in self.liveActivity.endAllNow() })
+        forwarders.append(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [unowned self] _ in self.inBackground = true })
+        forwarders.append(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
+            .sink { [unowned self] _ in self.inBackground = false })
 
         // Re-publish child changes so views observing AppModel refresh.
         for child in [transport.objectWillChange, elm.objectWillChange] {
@@ -87,6 +96,11 @@ final class AppModel: ObservableObject {
         }
         frames.ingest(f)
         signals.ingest(f)
+        defer {
+            // In the background iOS runs the app only when the dongle sends data, and the timer
+            // may not fire in between: let the data drive the refresh (ABRP, alerts, Live Activity).
+            if inBackground { tickIfDue(minGap: 0.2) }
+        }
         recorder.record(f)
         charging.ingest(f)
         if f.id == 0x101, let sub = f.data.first {
@@ -244,8 +258,20 @@ final class AppModel: ObservableObject {
         return TripStats()
     }
 
+    /// When tick last ran, so the timer and incoming data don't both run it at once.
+    private var lastTickTime: TimeInterval = 0
+    /// True while another app is on screen; kept up to date by the app's lifecycle notifications.
+    private(set) var inBackground = UIApplication.shared.applicationState == .background
+
+    private func tickIfDue(minGap: TimeInterval) {
+        let now = Date().timeIntervalSince1970
+        guard now - lastTickTime >= minGap else { return }
+        lastTickTime = now
+        tick()
+    }
+
     private func tick() {
-        frames.publish()
+        frames.publish(lists: !inBackground)
         signals.publish()
         recorder.flush()
         charging.publish()
@@ -304,6 +330,7 @@ final class AppModel: ObservableObject {
         rides.wantLocation(forABRP: abrp.configured && abrp.sendLocation && demo == nil
                            && (dashboardStreaming || transport.isReady))
         abrp.tick(model: self)
+        abrp.autoOpenIfDue(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc
             trip.tick(odo: signals.value(for: .odometer), powerKW: currentPowerKW, speedKmh: currentSpeedKmh,

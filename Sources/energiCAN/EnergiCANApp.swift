@@ -4,7 +4,7 @@ import UserNotifications
 @main
 struct EnergiCANApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
 
     init() {
         UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
@@ -34,6 +34,14 @@ struct EnergiCANApp: App {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// Builds the model (and with it the Bluetooth manager) at launch, so a background relaunch by
+    /// Bluetooth state restoration reconnects and streams even before any window exists.
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        _ = AppModel.shared
+        return true
+    }
+
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         ScreenOrientation.mask
     }

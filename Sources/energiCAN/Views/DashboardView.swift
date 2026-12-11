@@ -19,6 +19,17 @@ struct DashboardView: View {
     @AppStorage("dash.compactHeader") private var compactHeader = false
     @AppStorage("dash.autoHideHeader") private var autoHideHeader = false
     @AppStorage("dash.autoHideSeconds") private var autoHideSeconds = 5.0
+    @AppStorage("abrp.enabled") private var abrpEnabled = false
+    @AppStorage("abrp.token") private var abrpToken = ""
+    @AppStorage("abrp.apiKey") private var abrpKey = ""
+    @AppStorage("abrp.button") private var abrpButton = true
+
+    /// The ABRP button shows once live data is set up (on, with a token and a key), and not in demo.
+    private var showABRP: Bool {
+        let key = abrpKey.trimmingCharacters(in: .whitespaces).isEmpty ? ABRPUploader.builtInAPIKey : abrpKey
+        return abrpButton && abrpEnabled && !abrpToken.trimmingCharacters(in: .whitespaces).isEmpty
+            && !key.isEmpty && model.demo == nil
+    }
     @State private var headerHidden = false
     @State private var reveals = 0
     @State private var error: String?
@@ -72,14 +83,24 @@ struct DashboardView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if headerHidden {
-                        Button {
-                            withAnimation { headerHidden = false }
-                            reveals += 1
-                        } label: {
-                            Image(systemName: "chevron.down.circle")
+                    HStack(spacing: 14) {
+                        if headerHidden {
+                            Button {
+                                withAnimation { headerHidden = false }
+                                reveals += 1
+                            } label: {
+                                Image(systemName: "chevron.down.circle")
+                            }
+                            .accessibilityLabel("Show the top controls")
                         }
-                        .accessibilityLabel("Show the top controls")
+                        if showABRP {
+                            Button { ABRPUploader.openApp() } label: {
+                                Label("ABRP", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                    .labelStyle(.titleAndIcon)
+                                    .font(.footnote.weight(.medium))
+                            }
+                            .accessibilityLabel("Open A Better Route Planner")
+                        }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) { ConnectionButton() }
