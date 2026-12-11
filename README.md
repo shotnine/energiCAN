@@ -51,10 +51,10 @@ ELM327-compatible adapter) and works fully offline.
 Updates show up in the app automatically.
 
 ```
-https://raw.githubusercontent.com/shotnine/energiCAN/main/altstore/source.json
+https://raw.githubusercontent.com/shotnine/altstore/main/source.json
 ```
 
-In AltStore or SideStore: **Browse → Sources → +**, paste the URL above.
+In AltStore or SideStore: **Browse → Sources → +**, paste the URL above. That's the shotnine source, with all of shotnine's apps. For energiCAN on its own, use `https://raw.githubusercontent.com/shotnine/energiCAN/main/altstore/source.json` instead.
 
 > [!NOTE]
 > The AltStore / SideStore source installs `energiCAN-<version>-no-widget.ipa`: the app without the
