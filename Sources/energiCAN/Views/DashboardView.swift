@@ -818,11 +818,15 @@ private struct RideDash: View {
             }
             ScrollView {
                 VStack(spacing: 14) {
-                    landscape?.top
                     HStack(alignment: .top, spacing: 20) {
                         ForEach(split.right.indices, id: \.self) { c in
-                            VStack(spacing: 14) { ForEach(split.right[c], id: \.self) { rowView($0, power: power, batteryHeight: 52) } }
-                                .frame(maxWidth: .infinity)
+                            VStack(spacing: 14) {
+                                // The demo's controls go under the first block, so the battery stays level with the left side.
+                                ForEach(split.right[c].prefix(1), id: \.self) { rowView($0, power: power, batteryHeight: 52) }
+                                if c == 0 { landscape?.top }
+                                ForEach(split.right[c].dropFirst(), id: \.self) { rowView($0, power: power, batteryHeight: 52) }
+                            }
+                            .frame(maxWidth: .infinity)
                         }
                     }
                     landscape?.bottom

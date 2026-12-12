@@ -67,7 +67,7 @@ class ABRPUploader(private val model: AppModel) {
             fresh(SignalRole.BATTERY_TEMP)?.let { t.put("batt_temp", r1(it)) }
             fresh(SignalRole.ODOMETER)?.let { t.put("odometer", r1(it)) }
             fresh(SignalRole.RANGE)?.let { t.put("est_battery_range", r1(it)) }
-            val capacity = Prefs.double("planner.capacity", 21.5).value
+            val capacity = BatteryPack.capacityKWh
             t.put("capacity", capacity)
             val e = fresh(SignalRole.RESIDUAL_ENERGY)?.takeIf { it > 0 } ?: (capacity * soc / 100)
             t.put("soe", r2(e))

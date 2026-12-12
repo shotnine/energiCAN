@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.shotnine.energican.model.AppModel
+import io.github.shotnine.energican.model.BatteryPack
 import io.github.shotnine.energican.model.ChargeController
 import io.github.shotnine.energican.model.ChargePlanner
 import io.github.shotnine.energican.model.Prefs
@@ -69,7 +70,7 @@ fun plannerSummary(model: AppModel): String {
 }
 
 @Composable
-fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
+fun ChargePlannerScreen(model: AppModel, onBatterySize: () -> Unit, onBack: () -> Unit) {
     model.tickCount
     val charging = model.charging
     val plan = charging.plan
@@ -77,7 +78,6 @@ fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
     var finalPct by Prefs.int("planner.final", 100)
     var balance by Prefs.bool("planner.balance", true)
     var slowDown by Prefs.bool("planner.slowDown", true)
-    var capacity by Prefs.double("planner.capacity", 21.5)
     var chargeKWh by Prefs.double(ChargePlanner.CHARGE_ENERGY_KEY, ChargePlanner.DEFAULT_CHARGE_KWH)
     var mains by Prefs.double("planner.mains", 230.0)
     var modeRaw by Prefs.string("planner.mode", "ac")
@@ -105,13 +105,10 @@ fun ChargePlannerScreen(model: AppModel, onBack: () -> Unit) {
                 else if (slowDown) StepperRow("Slow DC current", "${plan.dcAmps} A", { charging.updatePlan(plan.copy(dcAmps = maxOf(5, plan.dcAmps - 5))) },
                     { charging.updatePlan(plan.copy(dcAmps = minOf(maxOf(5, charging.dcCeiling ?: 75), plan.dcAmps + 5))) })
             }
-            Group("Battery and supply", "Battery capacity is used for range. Charge energy is what a full 0–100 % charge puts into the pack, about 19.9 kWh measured on real charges; it sets the charge time here and on the Charge screen. AC current is measured at the wall (about 90 % reaches the pack); DC current is measured at the pack. Real charging slows a little near 100 %, so leave some margin.") {
+            Group("Battery and supply", "Pick your bike under Battery size. Charge energy is what a full 0–100 % charge puts into the pack, about 19.9 kWh measured on a 21.5 kWh bike; it sets the charge time here and on the Charge screen. AC current is measured at the wall (about 90 % reaches the pack); DC current is measured at the pack. Real charging slows a little near 100 %, so leave some margin.") {
                 if (charging.state.session.charging) ValueRow("Charger", charging.state.session.label)
                 else Segmented(listOf("ac" to "AC", "dc" to "DC"), modeRaw, Modifier.padding(16.dp)) { modeRaw = it }
-                StepperRow("Battery capacity", "%.1f kWh".format(capacity), { capacity = maxOf(5.0, capacity - 0.5) }, { capacity = minOf(40.0, capacity + 0.5) })
-                val e = model.signals.value(SignalRole.RESIDUAL_ENERGY); val soc = model.signals.value(SignalRole.SOC)
-                val est = if (e != null && soc != null && soc >= 10) e / (soc / 100) else null
-                if (est != null && abs(est - capacity) >= 0.1) ActionRow("Use the bike's estimate (%.1f kWh)".format(est)) { capacity = (est * 2).roundToInt() / 2.0 }
+                ValueRow("Battery size", "%.1f kWh  ›".format(BatteryPack.capacityKWh)) { onBatterySize() }
                 StepperRow("Charge energy (0–100 %)", "%.1f kWh".format(chargeKWh),
                     { chargeKWh = maxOf(5.0, ((chargeKWh - 0.1) * 10).roundToInt() / 10.0) },
                     { chargeKWh = minOf(40.0, ((chargeKWh + 0.1) * 10).roundToInt() / 10.0) })

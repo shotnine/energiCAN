@@ -345,7 +345,7 @@ class AppModel(context: Context) {
         get() {
             signals.value(SignalRole.RESIDUAL_ENERGY)?.let { if (it > 0) return it }
             val soc = signals.value(SignalRole.SOC) ?: return null
-            return Prefs.double("planner.capacity", 21.5).value * soc / 100
+            return BatteryPack.capacityKWh * soc / 100
         }
 
     val currentPowerKW: Double?

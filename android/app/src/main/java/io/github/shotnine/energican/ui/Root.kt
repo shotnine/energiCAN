@@ -103,6 +103,13 @@ fun Root(model: AppModel, activity: MainActivity) {
     }
 }
 
+/** Landscape with little height, as on a phone (not a tablet). */
+@Composable
+fun phoneLandscape(): Boolean {
+    val c = androidx.compose.ui.platform.LocalConfiguration.current
+    return c.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && c.screenHeightDp < 480
+}
+
 /** The bottom tabs. Dash and Settings are always there; the rest can move into Settings. */
 enum class AppTab(val title: String, val icon: ImageVector) {
     DASH("Dash", Icons.Default.Speed), CHARGE("Charge", Icons.Default.BatteryChargingFull),
@@ -146,12 +153,18 @@ private fun Tabs(model: AppModel, activity: MainActivity) {
         model.charging.lastFollowed = session
     }
     BackHandler(enabled = nav.stack.isNotEmpty()) { nav.pop() }
+    // A phone on its side: the Dash and Charge screens trade the title, tab and status bars for one slim bar.
+    val slim = phoneLandscape() && (tab == AppTab.DASH || tab == AppTab.CHARGE) && nav.stack.isEmpty()
+    androidx.compose.runtime.DisposableEffect(slim) {
+        activity.setStatusBarHidden(slim)
+        onDispose { activity.setStatusBarHidden(false) }
+    }
     Scaffold(
         containerColor = Color.Black,
         // Each screen's top bar handles the status bar; the navigation bar handles the bottom.
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            NavigationBar(containerColor = Color(0xFF111111)) {
+            if (!slim) NavigationBar(containerColor = Color(0xFF111111)) {
                 shown.forEach { t ->
                     NavigationBarItem(selected = tab == t, onClick = { if (tab == t) navs.getValue(t).stack.clear() else tabKey = t.key },
                         icon = { Icon(t.icon, t.title) }, label = { Text(t.title, fontSize = 11.sp, maxLines = 1) })
@@ -161,9 +174,10 @@ private fun Tabs(model: AppModel, activity: MainActivity) {
     ) { pad ->
         Box(Modifier.padding(pad)) {
             val chargeTab = AppTab.CHARGE in shown
+            val others = shown.filter { it != tab }
             when (tab) {
-                AppTab.DASH -> DashboardScreen(model, nav, fixedCharge = if (chargeTab) false else null)
-                AppTab.CHARGE -> DashboardScreen(model, nav, fixedCharge = true)
+                AppTab.DASH -> DashboardScreen(model, nav, fixedCharge = if (chargeTab) false else null, slim, others) { tabKey = it.key }
+                AppTab.CHARGE -> DashboardScreen(model, nav, fixedCharge = true, slim, others) { tabKey = it.key }
                 AppTab.SNIFFER -> SnifferScreen(model, nav)
                 AppTab.RIDES -> RidesScreen(model, nav, activity)
                 AppTab.DIAGNOSTICS -> DiagnosticsScreen(model, nav)

@@ -259,3 +259,18 @@ object Units {
     fun temperature(c: Double, f: Boolean) = if (f) "%.0f °F".format(c * 9 / 5 + 32) else "%.0f °C".format(c)
     fun efficiency(whPerKm: Double, miles: Boolean) = if (miles) "%.0f Wh/mi".format(whPerKm * 1.609344) else "%.0f Wh/km".format(whPerKm)
 }
+
+/** The packs Energica has sold, by the maximum (gross) figure on the spec sheet. */
+class BatteryPack(val name: String, val kWh: Double) {
+    /** The charging figures were measured on the 21.5 kWh pack; other packs scale with size. */
+    val chargeKWh get() = Math.round(ChargePlanner.DEFAULT_CHARGE_KWH * kWh / DEFAULT_KWH * 10) / 10.0
+    val bikeEtaWh get() = Math.round(163.0 * kWh / DEFAULT_KWH).toDouble()
+
+    companion object {
+        const val KEY = "planner.capacity"
+        const val DEFAULT_KWH = 21.5
+        val capacityKWh get() = Prefs.double(KEY, DEFAULT_KWH).value
+        val all = listOf(BatteryPack("Experia", 22.5), BatteryPack("Ego+, EsseEsse9+, Ribelle and RS", 21.5),
+            BatteryPack("Ego, EsseEsse9 (small pack)", 13.4))
+    }
+}

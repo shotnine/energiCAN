@@ -632,8 +632,28 @@ object RideLayout {
     fun setWidth(n: Int, id: String, stored: String) =
         (stored.split(",").filter { it.isNotBlank() && !it.startsWith("$id=") } + "$id=$n").joinToString(",")
 
-    /** Built-in blocks alone; runs of pinned signals packed into rows while they fit. */
-    /** Landscape: splits the rows into [count] columns of roughly equal (estimated) height,
+    /** Phone landscape: the riding blocks on the left; the rest, battery first, in [count] − 1 columns on the right. */
+    fun landscape(rows: List<List<String>>, count: Int): Pair<List<List<String>>, List<List<List<String>>>> {
+        val riding = setOf("modes", "indicators", "speed", "power", "powerBar")
+        val speed = rows.indexOf(listOf("speed")).coerceAtLeast(0)
+        val (left, others) = rows.withIndex().partition { (i, r) -> r[0] in riding || (i < speed && r[0].startsWith("sig:")) }
+        val rest = others.map { it.value }.sortedBy { if (it[0] == "battery") 0 else 1 }   // stable: only the battery moves
+        fun weight(row: List<String>) = if (row[0] == "cells" || row[0] == "spreadLog") 3.0 else 1.0
+        val n = minOf(count - 1, rest.size).coerceAtLeast(1)
+        val share = rest.sumOf { weight(it) } / n
+        val right = mutableListOf(mutableListOf<List<String>>())
+        var height = 0.0
+        rest.forEachIndexed { i, r ->
+            val w = weight(r); val open = n - right.size   // columns still to start
+            if (right.last().isNotEmpty() && open > 0 && (height + w / 2 > share || rest.size - i <= open)) {
+                right += mutableListOf<List<String>>(); height = 0.0
+            }
+            right.last() += r; height += w
+        }
+        return left.map { it.value } to right
+    }
+
+    /** Tablet landscape: splits the rows into [count] columns of roughly equal (estimated) height,
      *  keeping the speed and every block above it in the first column. */
     fun landscapeColumns(rows: List<List<String>>, count: Int): List<List<List<String>>> {
         fun weight(row: List<String>) = when (row.firstOrNull()) {
@@ -660,6 +680,7 @@ object RideLayout {
         return cols
     }
 
+    /** Built-in blocks alone; runs of pinned signals packed into rows while they fit. */
     fun rows(items: List<String>, widths: String): List<List<String>> {
         val out = ArrayList<List<String>>()
         var row = ArrayList<String>()

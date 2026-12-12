@@ -22,6 +22,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -145,7 +150,10 @@ import kotlin.math.abs
 private enum class DashMode { RIDE, CHARGE }
 
 @Composable
-fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
+fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null, slim: Boolean = false,
+                    otherTabs: List<AppTab> = emptyList(), onTab: (AppTab) -> Unit = {}) {
+    val pages = ridePages()
+    val pager = rememberPagerState { pages.size }
     // Kept above the subscreens so opening All signals doesn't reset the Ride/Charge choice.
     var picked by rememberSaveable { mutableStateOf(DashMode.RIDE) }
     var followed by rememberSaveable { mutableStateOf<String?>(null) }
@@ -161,7 +169,9 @@ fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
     }
     when (nav.top) {
         "allSignals" -> { AllSignalsScreen(model) { nav.pop() }; return }
-        "planner" -> { ChargePlannerScreen(model) { nav.pop() }; return }
+        "planner" -> { ChargePlannerScreen(model, { nav.push("batterysize") }) { nav.pop() }; return }
+        "batterysize" -> { BatterySizeScreen(model, { nav.push("soccheck") }) { nav.pop() }; return }
+        "soccheck" -> { BatteryCheckScreen(model) { nav.pop() }; return }
     }
     val mode = when (fixedCharge) { null -> picked; true -> DashMode.CHARGE; false -> DashMode.RIDE }
     var error by remember { mutableStateOf<String?>(null) }
@@ -188,6 +198,35 @@ fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
     val showABRP = abrpButton && abrpEnabled && abrpToken.isNotBlank()
         && abrpKey.trim().ifEmpty { ABRPUploader.BUILT_IN_API_KEY }.isNotEmpty() && (model.demo == null || abrpSendDemo)
     val context = androidx.compose.ui.platform.LocalContext.current
+    val bus = model.demoBus
+    val demoControls: @Composable () -> Unit = {
+        if (mode == DashMode.RIDE && model.demo == DemoBus.Scenario.RIDING && bus != null) DemoRiderControls(bus, showHint = !hidden)
+    }
+    val footer: @Composable () -> Unit = {
+        OutlinedButton({ nav.push("allSignals") }, Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.GridView, null); Spacer(Modifier.width(8.dp)); Text("All signals")
+        }
+        error?.let { Footnote(it, color = Palette.high) }
+    }
+    if (slim) {
+        val hasMap = model.signals.signals.isNotEmpty()
+        val riding = mode == DashMode.RIDE && hasMap
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 12.dp).padding(top = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SlimBar(model, mode, otherTabs, onTab, if (fixedCharge == null) ({ picked = it }) else null,
+                if (showABRP) ({ ABRPUploader.openApp(context) }) else null, { error = it }) {
+                if (riding && pages.size > 1) PageDots(pager, large = true)
+            }
+            if (riding) {
+                RideDash(model, pages, pager, LandscapeExtras(demoControls, footer))
+            } else {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (hasMap) { ChargeDash(model, nav); footer() } else { EmptyMapCard(model); error?.let { Footnote(it, color = Palette.high) } }
+                }
+            }
+        }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         Bar(if (mode == DashMode.RIDE) "Ride" else "Charge", leading = if (hidden || showABRP) {
             {
@@ -221,14 +260,66 @@ fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
                         }
                     }
                 }
-                val bus = model.demoBus
-                if (mode == DashMode.RIDE && model.demo == DemoBus.Scenario.RIDING && bus != null) DemoRiderControls(bus, showHint = !hidden)
-                if (mode == DashMode.RIDE) RideDash(model) else ChargeDash(model, nav)
-                OutlinedButton({ nav.push("allSignals") }, Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.GridView, null); Spacer(Modifier.width(8.dp)); Text("All signals")
+                demoControls()
+                if (mode == DashMode.RIDE) RideDash(model, pages, pager) else ChargeDash(model, nav)
+                footer()
+            }
+        }
+    }
+}
+
+/** What goes above and below the ride pages in landscape, where each page scrolls by itself. */
+private class LandscapeExtras(val top: @Composable () -> Unit, val bottom: @Composable () -> Unit)
+
+/** Landscape on a phone: one bar in place of the title and tab bars. The menu has the other tabs and the live/demo controls. */
+@Composable
+private fun SlimBar(model: AppModel, mode: DashMode, tabs: List<AppTab>, onTab: (AppTab) -> Unit, setMode: ((DashMode) -> Unit)?,
+                    openABRP: (() -> Unit)?, onError: (String?) -> Unit, center: @Composable () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val scope = model.scope
+    val demo = model.demo
+    val hasMap = model.signals.signals.isNotEmpty()
+    val pill = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.08f))
+    Box(Modifier.fillMaxWidth().height(36.dp)) {
+        Box(Modifier.align(Alignment.CenterStart)) {
+            Row(pill.clickable { menu = true }.height(36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                val tint = if (demo != null) Palette.yellow else Color.White
+                Icon(Icons.Default.Menu, "Menu", Modifier.size(18.dp), tint = tint)
+                Spacer(Modifier.width(6.dp))
+                Text(if (demo != null) "Demo" else if (mode == DashMode.RIDE) "Ride" else "Charge", color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            DropdownMenu(menu, { menu = false }) {
+                tabs.forEach { t ->
+                    DropdownMenuItem(text = { Text(t.title) }, leadingIcon = { Icon(t.icon, null) }, onClick = { menu = false; onTab(t) })
+                }
+                if (setMode != null) {
+                    val other = if (mode == DashMode.RIDE) DashMode.CHARGE else DashMode.RIDE
+                    DropdownMenuItem(text = { Text(if (other == DashMode.CHARGE) "Charge view" else "Ride view") }, onClick = { menu = false; setMode(other) })
+                }
+                if (hasMap) {
+                    HorizontalDivider()
+                    if (demo == null && model.dashboardStreaming) {
+                        DropdownMenuItem(text = { Text("Stop live data", color = Palette.hot) }, onClick = { menu = false; scope.launch { model.stopStreaming() } })
+                    } else if (demo != null || !model.transport.isReady) {
+                        DemoBus.Scenario.entries.forEach { sc ->
+                            DropdownMenuItem(text = { Text("Demo: ${sc.label}") }, enabled = sc != demo, onClick = { menu = false; scope.launch { model.startDemo(sc) } })
+                        }
+                        if (demo != null) DropdownMenuItem(text = { Text("End demo", color = Palette.hot) }, onClick = { menu = false; model.stopDemo() })
+                    }
                 }
             }
-            error?.let { Footnote(it, color = Palette.high) }
+        }
+        Box(Modifier.align(Alignment.Center)) { center() }
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (openABRP != null) IconButton(openABRP, Modifier.size(36.dp)) {
+                Icon(Icons.Default.Navigation, "Open A Better Route Planner", Modifier.size(20.dp), tint = Palette.drive)
+            }
+            if (demo == null && !model.dashboardStreaming && model.transport.isReady && hasMap) {
+                Button({ scope.launch { try { model.startDashboardStream(); onError(null) } catch (e: Exception) { onError(e.message) } } },
+                    Modifier.height(36.dp), enabled = model.elm.mode != Elm327.Mode.BUSY,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)) { Text("Go live", fontSize = 13.sp) }
+            }
+            Box(pill.height(36.dp), contentAlignment = Alignment.Center) { ConnectionButton(model) }
         }
     }
 }
@@ -376,13 +467,13 @@ private fun LiveIndicator(model: AppModel) {
 // Building blocks
 
 @Composable
-private fun BatteryBar(soc: Double?) {
+private fun BatteryBar(soc: Double?, height: Int = 80) {
     val f = ((soc ?: 0.0) / 100).coerceIn(0.0, 1.0).toFloat()
     val fill = when { (soc ?: 100.0) < 15 -> Palette.hot; (soc ?: 100.0) < 30 -> Palette.high; else -> Palette.drive }
-    Row(Modifier.fillMaxWidth().height(80.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).fillMaxHeight().border(3.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(14.dp)).padding(6.dp)) {
+    Row(Modifier.fillMaxWidth().height(height.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).fillMaxHeight().border(3.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(14.dp)).padding(if (height < 70) 5.dp else 6.dp)) {
             Box(Modifier.fillMaxHeight().fillMaxWidth(f).background(fill, RoundedCornerShape(10.dp)))
-            Text(soc?.let { "${f0(it)}%" } ?: "–", Modifier.align(Alignment.Center), fontSize = 40.sp, fontWeight = FontWeight.Black)
+            Text(soc?.let { "${f0(it)}%" } ?: "–", Modifier.align(Alignment.Center), fontSize = if (height < 70) 26.sp else 40.sp, fontWeight = FontWeight.Black)
         }
         Spacer(Modifier.width(4.dp))
         Box(Modifier.width(8.dp).height(30.dp).background(Color.White.copy(alpha = 0.3f), RoundedCornerShape(3.dp)))
@@ -471,16 +562,36 @@ private fun RangeRow(model: AppModel) {
 
 // Ride view
 
+/** The swipe pages that are turned on, speed first. */
 @Composable
-private fun RideDash(model: AppModel) {
+private fun ridePages(): List<String> {
     val tripPage by Prefs.bool("ride.tripPage", true)
     val tiltPage by Prefs.bool("ride.tiltPage", true)
     val countersPage by Prefs.bool("ride.countersPage", true)
     val pageOrder by Prefs.string("ride.pageOrder", "")
     val on = mapOf("trip" to tripPage, "counters" to countersPage, "tilt" to tiltPage)
-    val pages = listOf("speed") + RideLayout.ordered(pageOrder, RideLayout.pages).filter { on[it] == true }
-    val pager = rememberPagerState { pages.size }
+    return listOf("speed") + RideLayout.ordered(pageOrder, RideLayout.pages).filter { on[it] == true }
+}
+
+@Composable
+private fun PageDots(pager: PagerState, large: Boolean = false) {
     val scope = rememberCoroutineScope()
+    Row(horizontalArrangement = Arrangement.Center) {
+        repeat(pager.pageCount) { i ->
+            val sel = i == pager.currentPage
+            val tap = Modifier.clickable { scope.launch { pager.animateScrollToPage(i) } }
+            Box((if (large) tap.height(36.dp).padding(horizontal = 8.dp) else Modifier.padding(horizontal = 4.dp)), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(if (sel) 22.dp else 8.dp).height(8.dp)
+                    .background(if (sel) Color.White else Palette.dim.copy(alpha = 0.5f), CircleShape)
+                    .then(if (large) Modifier else tap))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RideDash(model: AppModel, pages: List<String>, pager: PagerState, landscape: LandscapeExtras? = null) {
+    val columns by Prefs.int("landscape.columns", 2)
     var editing by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val banner = model.batteryAlerts.message ?: model.counters.dueMessage
@@ -493,29 +604,31 @@ private fun RideDash(model: AppModel) {
                 Text(banner, color = Color.Black, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
         }
-        if (pages.size > 1) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                pages.indices.forEach { i ->
-                    val sel = i == pager.currentPage
-                    Box(Modifier.padding(horizontal = 4.dp).width(if (sel) 22.dp else 8.dp).height(8.dp)
-                        .background(if (sel) Color.White else Palette.dim.copy(alpha = 0.5f), CircleShape)
-                        .clickable { scope.launch { pager.animateScrollToPage(i) } })
+        if (pages.size > 1 && landscape == null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { PageDots(pager) }
+        HorizontalPager(pager, if (landscape != null) Modifier.fillMaxWidth().weight(1f) else Modifier, pageSpacing = if (landscape != null) 16.dp else 0.dp,
+            verticalAlignment = Alignment.Top, beyondViewportPageCount = 0, userScrollEnabled = !editing && !BikeTouch.held) { i ->
+            val id = pages.getOrNull(i)
+            val content: @Composable () -> Unit = {
+                when (id) {
+                    "trip" -> TripPage(model)
+                    "tilt" -> TiltPage(model)
+                    "counters" -> CountersPage(model)
+                    else -> SpeedPage(model, editing) { editing = it }
                 }
             }
-        }
-        HorizontalPager(pager, verticalAlignment = Alignment.Top, beyondViewportPageCount = 0, userScrollEnabled = !editing && !BikeTouch.held) { i ->
-            when (pages.getOrNull(i)) {
-                "trip" -> TripPage(model)
-                "tilt" -> TiltPage(model)
-                "counters" -> CountersPage(model)
-                else -> SpeedPage(model, editing) { editing = it }
+            when {
+                landscape == null -> content()
+                (id == null || id == "speed") && columns > 1 && !editing -> SpeedPage(model, false, landscape) { editing = it }
+                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    landscape.top(); content(); landscape.bottom()
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -> Unit) {
+private fun SpeedPage(model: AppModel, editing: Boolean, landscape: LandscapeExtras? = null, setEditing: (Boolean) -> Unit) {
     model.tickCount // refresh at 5 Hz
     var layoutOrder by Prefs.string("ride.layout", "")
     var layoutHidden by Prefs.string("ride.layoutHidden", "")
@@ -539,16 +652,59 @@ private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -
     }
 
     @Composable
-    fun holdable(id: String, modifier: Modifier = Modifier) {
+    fun holdable(id: String, modifier: Modifier = Modifier, speedSize: Int = 150, batteryHeight: Int = 80) {
         var menu by remember { mutableStateOf(false) }
         Box(modifier.onHold { menu = true }) {
-            RideBlock(model, id, power)
+            RideBlock(model, id, power, speedSize, batteryHeight)
             BlockMenu(model, id, menu, { menu = false }, widths, { widths = it }, onRearrange = { setEditing(true) },
                 onHide = { toggleHidden(id) }, onRemove = { unpin(id) }, onCheckSoc = { socCheck = true })
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    @Composable
+    fun rowView(row: List<String>, speedSize: Int = 150, batteryHeight: Int = 80) {
+        if (row.size == 1 && !row[0].startsWith("sig:")) {
+            holdable(row[0], Modifier.fillMaxWidth(), speedSize, batteryHeight)
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                var used = 0f
+                row.forEach { id ->
+                    val f = 1f / RideLayout.width(id, widths)
+                    used += f
+                    holdable(id, Modifier.weight(f))
+                }
+                if (used < 0.999f) Spacer(Modifier.weight(1f - used))
+            }
+        }
+    }
+    val rows = RideLayout.rows(items.filter { it !in hidden }, widths)
+
+    if (landscape != null) {
+        // Speed and power stay put on the left, sized to fit the height. The battery starts level
+        // with them on the right, above everything else, which scrolls.
+        val columns by Prefs.int("landscape.columns", 2)
+        val (left, right) = RideLayout.landscape(rows, columns)
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (left.isNotEmpty()) Cockpit(left.size, left.indexOf(listOf("speed")), Modifier.weight(1f).fillMaxHeight()) { i, size ->
+                model.tickCount // this is composed separately, so it has to follow the 5 Hz refresh itself
+                rowView(left[i], speedSize = size)
+            }
+            Column(Modifier.weight(right.size.toFloat()).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    right.forEachIndexed { c, col ->
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            // The demo's controls go under the first block, so the battery stays level with the left side.
+                            col.take(1).forEach { rowView(it, batteryHeight = 52) }
+                            if (c == 0) landscape.top()
+                            col.drop(1).forEach { rowView(it, batteryHeight = 52) }
+                        }
+                    }
+                }
+                landscape.bottom()
+            }
+        }
+    } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (editing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Footnote("Move blocks with the arrows. Tap the eye to hide one.", modifier = Modifier.weight(1f))
@@ -582,27 +738,10 @@ private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -
             }
             TextButton({ layoutOrder = ""; layoutHidden = "" }) { Text("Reset layout") }
         } else {
-            @Composable
-            fun rowView(row: List<String>) {
-                if (row.size == 1 && !row[0].startsWith("sig:")) {
-                    holdable(row[0], Modifier.fillMaxWidth())
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        var used = 0f
-                        row.forEach { id ->
-                            val f = 1f / RideLayout.width(id, widths)
-                            used += f
-                            holdable(id, Modifier.weight(f))
-                        }
-                        if (used < 0.999f) Spacer(Modifier.weight(1f - used))
-                    }
-                }
-            }
-            val rows = RideLayout.rows(items.filter { it !in hidden }, widths)
-            val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            // Tablets in landscape keep the normal bars and scroll as one page.
+            val wide = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE && !phoneLandscape()
             val columns by Prefs.int("landscape.columns", 2)
-            if (landscape && columns > 1 && rows.size > 1) {
-                // Landscape: columns side by side, speed and the blocks above it in the first.
+            if (wide && columns > 1 && rows.size > 1) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     RideLayout.landscapeColumns(rows, columns).forEach { col ->
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) { col.forEach { rowView(it) } }
@@ -619,6 +758,39 @@ private fun SpeedPage(model: AppModel, editing: Boolean, setEditing: (Boolean) -
                 BatteryCheckScreen(model) { socCheck = false }
             }
         }
+    }
+}
+
+/**
+ * The fixed left side of the landscape ride screen: rows top to bottom with the biggest speed that fits,
+ * spare height split around the speed. With too many blocks for even the smallest, it scrolls.
+ */
+@Composable
+private fun Cockpit(count: Int, speedRow: Int, modifier: Modifier, row: @Composable (Int, Int) -> Unit) {
+    androidx.compose.ui.layout.SubcomposeLayout(modifier) { c ->
+        val gap = 10.dp.roundToPx()
+        val w = c.maxWidth; val h = c.maxHeight
+        val loose = androidx.compose.ui.unit.Constraints(minWidth = w, maxWidth = w)
+        for (size in listOf(150, 125, 100, 84)) {
+            val placed = subcompose(size) { repeat(count) { i -> Box(Modifier.fillMaxWidth()) { row(i, size) } } }.map { it.measure(loose) }
+            val spare = h - placed.sumOf { it.height } - gap * (count - 1)
+            if (spare < 0) continue
+            return@SubcomposeLayout layout(w, h) {
+                var y = 0
+                placed.forEachIndexed { i, p ->
+                    if (i == speedRow) y += spare / 2
+                    p.place(0, y)
+                    y += p.height + gap
+                    if (i == speedRow) y += spare - spare / 2
+                }
+            }
+        }
+        val scroll = subcompose("scroll") {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(count) { i -> Box(Modifier.fillMaxWidth()) { row(i, 84) } }
+            }
+        }.map { it.measure(c) }
+        layout(w, h) { scroll.forEach { it.place(0, 0) } }
     }
 }
 
@@ -664,12 +836,12 @@ private fun BlockMenu(model: AppModel, id: String, expanded: Boolean, onClose: (
 
 /** One rearrangeable block of the speed page. */
 @Composable
-private fun RideBlock(model: AppModel, id: String, power: Double?) {
+private fun RideBlock(model: AppModel, id: String, power: Double?, speedSize: Int = 150, batteryHeight: Int = 80) {
     var useMiles by Prefs.bool("useMiles", false)
     when (id) {
         "modes" -> ModeStrip(model)
         "indicators" -> IndicatorBlock(model)
-        "speed" -> SpeedBlock(model)
+        "speed" -> SpeedBlock(model, speedSize)
         "power" -> Row(Modifier.fillMaxWidth()) {
             Readout(power?.let { f0(abs(it)) } ?: "–", if ((power ?: 0.0) < -0.5) "kW regen" else "kW", 44.sp,
                 drawColour(power), Modifier.weight(1f))
@@ -685,7 +857,7 @@ private fun RideBlock(model: AppModel, id: String, power: Double?) {
         }
         "range" -> RangeRow(model)
         "rangeAtSpeeds" -> RangeAtSpeeds(model)
-        "battery" -> BatteryBar(model.signals.value(SignalRole.SOC))
+        "battery" -> BatteryBar(model.signals.value(SignalRole.SOC), batteryHeight)
         "cells" -> CellPanel(model)
         "spreadLog" -> SpreadRecordCard(model)
         else -> if (id.startsWith("sig:")) {
@@ -719,7 +891,7 @@ private fun IndicatorBlock(model: AppModel) {
 }
 
 @Composable
-private fun SpeedBlock(model: AppModel) {
+private fun SpeedBlock(model: AppModel, speedSize: Int = 150) {
     var useMiles by Prefs.bool("useMiles", false)
     val lockReminder by Prefs.bool("ride.lockReminder", false)
     val throttleCorner by Prefs.string("ride.throttleCorner", "topTrailing")
@@ -755,7 +927,7 @@ private fun SpeedBlock(model: AppModel) {
             Box(Modifier.fillMaxWidth().clickable { useMiles = !useMiles }) {
                 if (showBlinkers && blinkEdge) EdgeFlash(model, Modifier.matchParentSize())
                 val kmh = model.currentSpeedKmh
-                Readout(kmh?.let { f0(if (useMiles) it / 1.609344 else it) } ?: "–", if (useMiles) "mph" else "km/h", 150.sp,
+                Readout(kmh?.let { f0(if (useMiles) it / 1.609344 else it) } ?: "–", if (useMiles) "mph" else "km/h", speedSize.sp,
                     modifier = Modifier.fillMaxWidth())
                 if (showBlinkers) BlinkerArrows(model, Modifier.matchParentSize())
                 for ((corner, align) in listOf("topLeading" to Alignment.TopStart, "topTrailing" to Alignment.TopEnd,
@@ -764,8 +936,8 @@ private fun SpeedBlock(model: AppModel) {
                     if (!throttle && !rpm) continue
                     Column(Modifier.align(align).padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalAlignment = if (corner.endsWith("Leading")) Alignment.Start else Alignment.End) {
-                        if (throttle) CornerReadout(model.throttlePct?.let { "${f0(it)}%" } ?: "–", "throttle")
-                        if (rpm) CornerReadout(model.motorRpm?.let { f0(it) } ?: "–", "rpm")
+                        if (throttle) CornerReadout(model.throttlePct?.let { "${f0(it)}%" } ?: "–", "throttle", speedSize < 130)
+                        if (rpm) CornerReadout(model.motorRpm?.let { f0(it) } ?: "–", "rpm", speedSize < 130)
                     }
                 }
             }
@@ -781,10 +953,11 @@ object BikeTouch {
 
 /** A small value in a corner of the speed readout, such as throttle % or rpm. */
 @Composable
-private fun CornerReadout(value: String, label: String) {
+private fun CornerReadout(value: String, label: String, tight: Boolean = false) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = Palette.dim, fontSize = 11.sp)
+        val line = androidx.compose.ui.unit.TextUnit.Unspecified
+        Text(value, fontSize = if (tight) 17.sp else 20.sp, lineHeight = if (tight) 18.sp else line, fontWeight = FontWeight.Bold)
+        Text(label, color = Palette.dim, fontSize = 11.sp, lineHeight = if (tight) 12.sp else line)
     }
 }
 

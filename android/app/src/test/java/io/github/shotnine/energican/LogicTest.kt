@@ -106,4 +106,22 @@ class LogicTest {
         assertEquals("U0100", Diagnostics.obdCode(0xC1, 0x00))
         assertEquals(listOf(0x59, 0x02, 0xFF), Diagnostics.payload(listOf("00A", "0: 59 02 FF")))
     }
+
+    @Test fun batteryPacksScaleTheChargingFigures() {
+        val m = io.github.shotnine.energican.model.BatteryPack.all.associate { it.kWh to (it.chargeKWh to it.bikeEtaWh) }
+        org.junit.Assert.assertEquals(mapOf(22.5 to (20.8 to 171.0), 21.5 to (19.9 to 163.0), 13.4 to (12.4 to 102.0)), m)
+    }
+
+    @Test fun landscapeKeepsRidingBlocksLeftAndBatteryFirst() {
+        val L = io.github.shotnine.energican.model.RideLayout
+        val rows = L.sections.map { listOf(it) }
+        for (n in 2..3) {
+            val (left, right) = L.landscape(rows, n)
+            org.junit.Assert.assertEquals(listOf("modes", "indicators", "speed", "power", "powerBar"), left.flatten())
+            org.junit.Assert.assertEquals("battery", right[0][0][0])
+            org.junit.Assert.assertEquals(n - 1, right.size)
+            org.junit.Assert.assertEquals(rows.flatten().toSet(), (left + right.flatten()).flatten().toSet())
+        }
+        org.junit.Assert.assertEquals(1, L.landscape(listOf(listOf("speed")), 3).second.size)
+    }
 }

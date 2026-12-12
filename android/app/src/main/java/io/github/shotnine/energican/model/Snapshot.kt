@@ -88,6 +88,7 @@ private fun AppModel.snapshotText(scanNote: String): String {
         Triple("DC target (0x615)", s.dcTargetA?.toString() ?: "", "A"),
         Triple("DC station (0x620)", s.dcStationA?.toString() ?: "", "A"),
         Triple("SOC limit (0x121)", s.socLimitPct?.toString() ?: "", "%"),
+        Triple("Battery capacity setting", f(BatteryPack.capacityKWh, 1), "kWh"),
         Triple("Charge energy setting", f(ChargePlanner.chargeKWh, 1), "kWh"),
         Triple("Mains current (0x305 b1)", f(s.mainsA, 1), "A"),
         Triple("Wall power (mains V x A)", f(s.mainsA?.let { a -> signals.value(SignalRole.MAINS_VOLTAGE)?.let { it * a / 1000 } }), "kW"),
