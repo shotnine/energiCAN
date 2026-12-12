@@ -197,6 +197,15 @@ final class ChargeController: ObservableObject {
     private var goalSince: TimeInterval?
     private var goalDone = false
 
+    /// Turns the goal on at `mv` and starts watching afresh, even if this charge already reached one.
+    func setGoal(mv: Int) {
+        plan.goalMv = mv
+        plan.goalEnabled = true
+        goalSince = nil
+        goalDone = false
+        goalStatus = nil
+    }
+
     /// Called from the refresh loop while charging, with the latest SoC and cell spread (mV).
     func evaluateGoal(soc: Double?, spreadMv: Double?) async {
         guard plan.goalEnabled, !goalDone, state.session == .ac || state.session == .dc else { return }

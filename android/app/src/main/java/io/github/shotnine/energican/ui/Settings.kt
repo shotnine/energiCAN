@@ -127,6 +127,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     var nagAudio by Prefs.bool("blinker.nagAudio", false)
     var nagSeconds by Prefs.double("blinker.nagSeconds", 20.0)
     var turnAlarm by Prefs.bool("blinker.turnAlarm", false)
+    var laneAlarm by Prefs.bool("blinker.laneAlarm", false)
     var turnSeconds by Prefs.double("blinker.turnSeconds", 3.0)
     var atSpeeds by Prefs.bool("range.atSpeeds", false)
     var atSpeed1 by Prefs.double("range.atSpeed1", 60.0)
@@ -319,7 +320,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                     SwitchRow("Only with the side stand down", idleStandOnly) { idleStandOnly = it }
                 }
             }
-            Group("Turn signals", "\"Left on\" counts while riding above 15 km/h; hazards never trigger it. \"Turn finished\" uses the phone's gyro: after a real turn (45° or more, so not lane changes), if you've then gone straight for the set time with the signal still on, it sounds the alarm. The phone needs to be mounted on the bike. The bike only reports its signals in bursts, so sound and arrows can lag the lamp by a second or two.") {
+            Group("Turn signals", "\"Left on\" counts steady riding above 15 km/h. It starts over when you stop and pauses while you slow down, so waiting to turn doesn't set it off; hazards never do. \"Turn finished\" and \"lane change finished\" use the phone's motion sensors and the bike's speed: after a real turn (45° or more), or after moving over about a lane above 30 km/h, if you've then ridden on for the set time with the signal still on, the alarm sounds. Lane changes are an estimate: a gentle one, or one on a bend, can be missed. The phone needs to be mounted on the bike. The bike only reports its signals in bursts, so sound and arrows can lag the lamp by a second or two.") {
                 SwitchRow("Turn signal and hazard arrows", showBlinkers) { showBlinkers = it }
                 if (showBlinkers) {
                     SwitchRow("Flash the arrows", blinkFlash) { blinkFlash = it }
@@ -336,8 +337,9 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 SwitchRow("Left on: orange arrows", nagVisual) { nagVisual = it }
                 SwitchRow("Left on: alarm sound", nagAudio) { nagAudio = it }
                 SwitchRow("Alarm when the turn is finished", turnAlarm) { turnAlarm = it }
-                if (turnAlarm) StepperRow("Straight for", "%.0f s".format(turnSeconds), { turnSeconds = maxOf(1.0, turnSeconds - 1) }, { turnSeconds = minOf(15.0, turnSeconds + 1) })
-                if (nagAudio || turnAlarm) ActionRow("Play the alarm") { model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.ALARM) }
+                SwitchRow("Alarm when the lane change is finished", laneAlarm) { laneAlarm = it }
+                if (turnAlarm || laneAlarm) StepperRow("Straight for", "%.0f s".format(turnSeconds), { turnSeconds = maxOf(1.0, turnSeconds - 1) }, { turnSeconds = minOf(15.0, turnSeconds + 1) })
+                if (nagAudio || turnAlarm || laneAlarm) ActionRow("Play the alarm") { model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.ALARM) }
             }
             Group("Range", (if (conservative)
                 "Range from the energy left, minus the reserve, at the chosen speed. Consumption comes from a speed model with 10 % padding, or your last 10 minutes of riding if that was worse. \"Recent riding speed\" uses your average moving speed over the last 10 minutes."

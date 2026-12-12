@@ -189,37 +189,27 @@ class BlinkerAlerts(context: Context) : SensorEventListener {
     private val nagAudio get() = Prefs.bool("blinker.nagAudio", false).value
     private val nagSeconds get() = Prefs.double("blinker.nagSeconds", 20.0).value
     private val turnAlarmOn get() = Prefs.bool("blinker.turnAlarm", false).value
+    private val laneAlarmOn get() = Prefs.bool("blinker.laneAlarm", false).value
     private val turnSeconds get() = Prefs.double("blinker.turnSeconds", 3.0).value
 
     var nagging = false; private set
     private var lastAlarm = 0.0
     private var side = AppModel.Blinker.OFF
-    private var headingChange = 0.0
-    private var turned = false
-    private var straightSince: Double? = null
+    private val watcher = SignalWatcher()
 
     fun update(blinker: AppModel.Blinker, onFor: Double, speedKmh: Double?, toggled: Boolean, lit: Boolean, dt: Double) {
         if (toggled && blinker != AppModel.Blinker.OFF && clicksOn && onFor >= clickDelay) play(if (lit) Sound.TICK else Sound.TOCK)
         if (blinker != side) {
-            side = blinker; headingChange = 0.0; turned = false; straightSince = null; nagging = false
+            side = blinker; watcher.reset(); nagging = false
         }
         val turning = blinker == AppModel.Blinker.LEFT || blinker == AppModel.Blinker.RIGHT
-        setSensors(turning && turnAlarmOn)
+        setSensors(turning && (turnAlarmOn || laneAlarmOn))
         if (!turning) { nagging = false; return }
         val now = nowSec()
-        val speed = speedKmh ?: 0.0
-        val leftOn = onFor > nagSeconds && speed > 15
-        var turnDone = false
-        if (turnAlarmOn) yawRateDeg()?.let { yaw ->
-            headingChange += yaw * dt
-            if (abs(headingChange) >= 45) turned = true
-            if (turned && abs(yaw) < 6 && (speedKmh == null || speed > 8)) {
-                if (straightSince == null) straightSince = now
-                turnDone = now - straightSince!! >= turnSeconds
-            } else straightSince = null
-        }
-        nagging = leftOn || turnDone
-        if (((leftOn && nagAudio) || turnDone) && now - lastAlarm > 6) {
+        val v = watcher.update(blinker == AppModel.Blinker.LEFT, now, speedKmh, takeHeading(),
+            SignalWatcher.Settings(nagSeconds, turnAlarmOn, laneAlarmOn, turnSeconds))
+        nagging = v.leftOn || v.turnDone || v.laneDone
+        if (((v.leftOn && nagAudio) || v.turnDone || v.laneDone) && now - lastAlarm > 6) {
             lastAlarm = now
             play(Sound.ALARM)
         }
@@ -231,10 +221,13 @@ class BlinkerAlerts(context: Context) : SensorEventListener {
     private val gyro = FloatArray(3)
     private val gravity = floatArrayOf(0f, 0f, 9.8f)
     private var gyroTime = 0.0
+    private var gyroStamp = 0L
+    private var headingSum = 0.0   // degrees turned since the last tick (+ = left), from every gyro sample
 
     private fun setSensors(on: Boolean) {
         if (on && !listening) {
             val g = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) ?: return
+            headingSum = 0.0; gyroStamp = 0L; gyroTime = 0.0
             sm.registerListener(this, g, SensorManager.SENSOR_DELAY_GAME)
             sm.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
             listening = true
@@ -246,16 +239,26 @@ class BlinkerAlerts(context: Context) : SensorEventListener {
 
     override fun onSensorChanged(e: SensorEvent) {
         when (e.sensor.type) {
-            Sensor.TYPE_GYROSCOPE -> { e.values.copyInto(gyro, 0, 0, 3); gyroTime = nowSec() }
+            Sensor.TYPE_GYROSCOPE -> {
+                e.values.copyInto(gyro, 0, 0, 3)
+                if (gyroStamp != 0L) headingSum += yawRateDeg() * ((e.timestamp - gyroStamp) / 1e9).coerceIn(0.0, 0.2)
+                gyroStamp = e.timestamp
+                gyroTime = nowSec()
+            }
             Sensor.TYPE_GRAVITY -> e.values.copyInto(gravity, 0, 0, 3)
         }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
+    private fun takeHeading(): Double? {
+        val sum = headingSum
+        headingSum = 0.0
+        return if (nowSec() - gyroTime > 1) null else sum
+    }
+
     /** Degrees per second around the vertical. */
-    private fun yawRateDeg(): Double? {
-        if (nowSec() - gyroTime > 1) return null
+    private fun yawRateDeg(): Double {
         val len = max(0.1, sqrt((gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]).toDouble()))
         val dot = gyro[0] * gravity[0] + gyro[1] * gravity[1] + gyro[2] * gravity[2]
         return dot / len * 180 / PI

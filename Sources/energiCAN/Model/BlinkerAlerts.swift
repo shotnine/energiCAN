@@ -4,10 +4,8 @@ import CoreMotion
 
 /// Turn-signal relay clicks and the "signal still on?" alarms.
 ///
-/// Two alarms, each optional:
-///  - left on: the signal has been on for N seconds while riding;
-///  - turn finished: the phone's gyro saw a real turn (≥ 45° of heading change) and the bike
-///    has then gone straight for N seconds with the signal still on. Lane changes don't count.
+/// Three alarms, each optional: left on while riding, turn finished, lane change finished.
+/// SignalWatcher has the rules, including staying quiet while stopped or slowing for a turn.
 /// The phone can be mounted at any angle: the yaw rate is the rotation around gravity.
 /// Sounds mix with music and play through a connected helmet headset.
 @MainActor
@@ -26,18 +24,17 @@ final class BlinkerAlerts {
     var nagAudio: Bool { bool("blinker.nagAudio", false) }
     var nagSeconds: Double { num("blinker.nagSeconds", 20) }
     var turnAlarmOn: Bool { bool("blinker.turnAlarm", false) }
+    var laneAlarmOn: Bool { bool("blinker.laneAlarm", false) }
     var turnSeconds: Double { num("blinker.turnSeconds", 3) }
 
     // MARK: State shown by the ride screen
 
-    /// The signal looks forgotten (either alarm condition), for the orange arrows.
+    /// The signal looks forgotten (any alarm condition), for the orange arrows.
     private(set) var nagging = false
 
     private var lastAlarm: TimeInterval = 0
     private var side: AppModel.Blinker = .off
-    private var headingChange = 0.0      // degrees since the signal came on
-    private var turned = false
-    private var straightSince: TimeInterval?
+    private var watcher = SignalWatcher()
 
     // MARK: Per-tick update from AppModel
 
@@ -48,36 +45,19 @@ final class BlinkerAlerts {
 
         if blinker != side {
             side = blinker
-            headingChange = 0
-            turned = false
-            straightSince = nil
+            watcher = SignalWatcher()
             nagging = false
         }
         let turning = blinker == .left || blinker == .right   // hazards are deliberate
-        updateMotion(active: turning && turnAlarmOn)
+        updateMotion(active: turning && (turnAlarmOn || laneAlarmOn))
         guard turning else { nagging = false; return }
 
         let now = Date().timeIntervalSince1970
-        let speed = speedKmh ?? 0
-
-        // Left on for too long while riding.
-        let leftOn = onFor > nagSeconds && speed > 15
-
-        // Turn finished but the signal is still on.
-        var turnDone = false
-        if turnAlarmOn, let yaw = yawRateDeg() {
-            headingChange += yaw * dt
-            if abs(headingChange) >= 45 { turned = true }
-            if turned && abs(yaw) < 6 && (speedKmh == nil || speed > 8) {
-                if straightSince == nil { straightSince = now }
-                turnDone = now - straightSince! >= turnSeconds
-            } else {
-                straightSince = nil
-            }
-        }
-
-        nagging = leftOn || turnDone
-        let wantsSound = (leftOn && nagAudio) || turnDone
+        let v = watcher.update(left: blinker == .left, now: now, speedKmh: speedKmh, headingDelta: takeHeading(),
+                               settings: .init(leftOnSeconds: nagSeconds, turn: turnAlarmOn,
+                                               lane: laneAlarmOn, straightSeconds: turnSeconds))
+        nagging = v.leftOn || v.turnDone || v.laneDone
+        let wantsSound = (v.leftOn && nagAudio) || v.turnDone || v.laneDone
         if wantsSound && now - lastAlarm > 6 {
             lastAlarm = now
             play(.alarm)
@@ -88,18 +68,39 @@ final class BlinkerAlerts {
 
     private let motion = CMMotionManager()
 
+    /// Degrees turned since the last tick (+ = left), summed from every gyro sample.
+    private var headingSum = 0.0
+    private var lastMotion: TimeInterval?
+
     private func updateMotion(active: Bool) {
         if active, !motion.isDeviceMotionActive, motion.isDeviceMotionAvailable {
-            motion.deviceMotionUpdateInterval = 0.05
-            motion.startDeviceMotionUpdates()
+            headingSum = 0
+            lastMotion = nil
+            motion.deviceMotionUpdateInterval = 0.02
+            motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
+                guard let m else { return }
+                MainActor.assumeIsolated { self?.add(m) }
+            }
         } else if !active, motion.isDeviceMotionActive {
             motion.stopDeviceMotionUpdates()
+            lastMotion = nil
         }
     }
 
-    /// Rotation around the vertical, degrees per second (+ = turning left).
-    private func yawRateDeg() -> Double? {
-        guard let m = motion.deviceMotion else { return nil }
+    private func add(_ m: CMDeviceMotion) {
+        if let last = lastMotion { headingSum += Self.yawRateDeg(m) * min(0.2, max(0, m.timestamp - last)) }
+        lastMotion = m.timestamp
+    }
+
+    private func takeHeading() -> Double? {
+        guard lastMotion != nil else { return nil }
+        defer { headingSum = 0 }
+        return headingSum
+    }
+
+    /// Rotation around the vertical, degrees per second (+ = turning left). Gravity comes from
+    /// the accelerometer.
+    private static func yawRateDeg(_ m: CMDeviceMotion) -> Double {
         let g = m.gravity, r = m.rotationRate
         let len = max(0.1, (g.x * g.x + g.y * g.y + g.z * g.z).squareRoot())
         return -(r.x * g.x + r.y * g.y + r.z * g.z) / len * 180 / .pi

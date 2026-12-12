@@ -21,7 +21,7 @@ ELM327-compatible adapter) and works fully offline.
 **Ride screen** (swipe left for more pages; every page and indicator can be turned off)
 - Large speed, with power (kW, regen in green) and live consumption side by side
 - Ride mode and regen level, read live from the bike, and **switchable from the app** (opt-in)
-- Throttle % and motor rpm in corners of your choice; turn signal and hazard arrows with a "signal still on?" nudge
+- Throttle % and motor rpm in corners of your choice; turn signal and hazard arrows with a "signal still on?" nudge after a turn, a lane change or a set time (quiet while you're stopped or slowing to turn)
 - GO / kickstand down / reverse / creep-forward indicators, each showing how fresh the reading is
 - Optional disc-lock reminder at every key-on
 - Range: the bike's estimate, or a conservative estimate based on your speed and recent riding
@@ -45,6 +45,7 @@ ELM327-compatible adapter) and works fully offline.
 - Fault codes: read-only, explained in plain words, with an offline lookup of 153 Energica codes
 - Battery size from your bike's VIN (typed in; only the model and year are kept)
 - km/mi and °C/°F (tap a reading to switch), first-launch unit choice
+- **Siri** (iPhone, TestFlight build only): "Set energiCAN to Eco mode", "Set energiCAN regen to High", "Set energiCAN charging rate", "Set energiCAN balance goal"; same opt-ins and limits as the buttons
 - **Demo mode**: a simulated bike, so you can explore everything without a dongle. Ride it with a virtual throttle and brake (power, consumption and range respond), tap beside the speed to work the turn signals, and drag the 3D bike to lean and pitch it
 
 ## Install

@@ -75,6 +75,7 @@ struct SettingsView: View {
     @AppStorage("blinker.nagAudio") private var nagAudio = false
     @AppStorage("blinker.nagSeconds") private var nagSeconds = 20.0
     @AppStorage("blinker.turnAlarm") private var turnAlarm = false
+    @AppStorage("blinker.laneAlarm") private var laneAlarm = false
     @AppStorage("blinker.turnSeconds") private var turnSeconds = 3.0
     @AppStorage("charge.skipConfirm") private var skipConfirm = false
     @AppStorage("liveActivity.enabled") private var liveActivity = false
@@ -337,6 +338,22 @@ struct SettingsView: View {
                     Text("When the key is on, the bike is stopped and not charging for the set time, a countdown replaces the speed; tap it to keep going. At zero it sounds the alarm and asks you to turn the bike off. The app can't switch the bike off itself: no OBD command for that is known.")
                 }
                 Section {
+                    if SiriCommands.supported {
+                        Text("\"Set energiCAN to Eco mode\"")
+                        Text("\"Set energiCAN regen to High\"")
+                        Text("\"Set energiCAN charging rate\"")
+                        Text("\"Set energiCAN balance goal\"")
+                    } else {
+                        Text("Not available in this build").foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Siri")
+                } footer: {
+                    Text(SiriCommands.supported
+                         ? "Siri asks for the amps or millivolts. If it mishears the name, say \"Energy Can\". The same rules apply as for the buttons: the controls must be turned on, the app must be live with the bike, and modes only change while stopped unless you allow it."
+                         : "Siri commands only work in the TestFlight version: sideloaded builds can't register them with iOS.")
+                }
+                Section {
                     Toggle("Turn signal and hazard arrows", isOn: $showBlinkers)
                     if showBlinkers {
                         Toggle("Flash the arrows", isOn: $blinkFlash)
@@ -358,16 +375,17 @@ struct SettingsView: View {
                     Toggle("Left on: orange arrows", isOn: $nagVisual)
                     Toggle("Left on: alarm sound", isOn: $nagAudio)
                     Toggle("Alarm when the turn is finished", isOn: $turnAlarm)
-                    if turnAlarm {
+                    Toggle("Alarm when the lane change is finished", isOn: $laneAlarm)
+                    if turnAlarm || laneAlarm {
                         Stepper(String(format: "Straight for %.0f s", turnSeconds), value: $turnSeconds, in: 1...15)
                     }
-                    if nagAudio || turnAlarm {
+                    if nagAudio || turnAlarm || laneAlarm {
                         Button("Play the alarm") { model.blinkerAlerts.preview(.alarm) }
                     }
                 } header: {
                     Text("Turn signals")
                 } footer: {
-                    Text("\"Left on\" counts while riding above 15 km/h; hazards never trigger it. \"Turn finished\" uses the phone's gyro: after a real turn (45° or more, so not lane changes), if you've then gone straight for the set time with the signal still on, it sounds the alarm. The phone needs to be mounted on the bike. Sounds play over music and through a connected helmet headset. The bike only reports its signals in bursts, so sound and arrows can lag the real lamp by up to a second or two.")
+                    Text("\"Left on\" counts steady riding above 15 km/h. It starts over when you stop and pauses while you slow down, so waiting to turn doesn't set it off; hazards never do. \"Turn finished\" and \"lane change finished\" use the phone's motion sensors and the bike's speed: after a real turn (45° or more), or after moving over about a lane above 30 km/h, if you've then ridden on for the set time with the signal still on, the alarm sounds. Lane changes are an estimate: a gentle one, or one on a bend, can be missed. The phone needs to be mounted on the bike. Sounds play over music and through a connected helmet headset. The bike only reports its signals in bursts, so sound and arrows can lag the real lamp by up to a second or two.")
                 }
                 Section {
                     Picker("Range shown", selection: $conservative) {

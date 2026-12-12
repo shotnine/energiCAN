@@ -9,6 +9,7 @@ import io.github.shotnine.energican.model.Diagnostics
 import io.github.shotnine.energican.model.RangeEstimator
 import io.github.shotnine.energican.model.RideModes
 import io.github.shotnine.energican.model.SignalDef
+import io.github.shotnine.energican.model.SignalWatcher
 import io.github.shotnine.energican.model.TripStats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -160,5 +161,53 @@ class LogicTest {
         assertEquals(153, F.all.size); assertEquals(153, F.all.map { it.code }.toSet().size); assertEquals(10, F.areas.size)
         assertEquals("Battery", F.find("p1046")!!.area); assertEquals(true, F.find("P0514")!!.lamp); assertEquals(null, F.find("P1050")!!.lamp)
         assertEquals(3, F.search("coolant pump").size)
+    }
+
+    /** Rides through [legs] at 5 Hz with the left signal on and returns when each alarm first fired. */
+    private class Leg(val seconds: Double, val kmh: (Double) -> Double, val yaw: (Double) -> Double = { 0.0 })
+    private fun ride(vararg legs: Leg, left: Boolean = true): Map<String, Double> {
+        val w = SignalWatcher(); val fired = LinkedHashMap<String, Double>(); var now = 100.0
+        val set = SignalWatcher.Settings(leftOnSeconds = 20.0, turn = true, lane = true, straightSeconds = 3.0)
+        for (l in legs) for (i in 0 until (l.seconds * 5).toInt()) {
+            val t = i / 5.0; now += 0.2
+            val v = w.update(left, now, l.kmh(t), l.yaw(t) * 0.2, set)
+            if (v.leftOn) fired.putIfAbsent("left", now - 100); if (v.turnDone) fired.putIfAbsent("turn", now - 100)
+            if (v.laneDone) fired.putIfAbsent("lane", now - 100)
+        }
+        return fired
+    }
+    private fun hold(s: Double, kmh: Double) = Leg(s, { kmh })
+    /** Heading swings out to [peak] degrees and back, as in a lane change. */
+    private fun lane(s: Double, kmh: Double, peak: Double) =
+        Leg(s, { kmh }, { t -> peak * Math.PI / s * Math.sin(2 * Math.PI * t / s) })
+
+    @Test fun waitingToTurnLeftStaysQuiet() {
+        // Brake, wait 60 s at the light, turn, then the signal goes off.
+        val f = ride(hold(5.0, 60.0), Leg(6.0, { 60 - it * 10 }), hold(60.0, 0.0), Leg(5.0, { 5 + it * 4 }, { 18.0 }), hold(2.0, 30.0))
+        assertTrue("$f", f.isEmpty())
+    }
+
+    @Test fun laneChangeIntoTurnLaneStaysQuiet() {
+        val f = ride(hold(2.0, 60.0), lane(4.0, 60.0, 5.0), Leg(6.0, { 60 - it * 10 }), hold(45.0, 0.0))
+        assertTrue("$f", f.isEmpty())
+    }
+
+    @Test fun finishedLaneChangeFires() {
+        for ((s, kmh, peak) in listOf(Triple(5.0, 100.0, 2.9), Triple(4.0, 60.0, 5.0), Triple(3.5, 45.0, 8.0))) {
+            val f = ride(hold(3.0, kmh), lane(s, kmh, peak), hold(8.0, kmh))
+            assertTrue("$kmh km/h: $f", (f["lane"] ?: 0.0) in (3 + s)..(3 + s + 4.5)); assertNull(f["left"])
+        }
+        assertNotNull(ride(hold(3.0, 100.0), lane(5.0, 100.0, -2.9), hold(8.0, 100.0), left = false)["lane"])
+    }
+
+    @Test fun bendsAndWrongWayAreNotLaneChanges() {
+        assertNull(ride(Leg(15.0, { 90.0 }, { 1.0 }), hold(4.0, 90.0))["lane"])
+        assertNull(ride(hold(3.0, 90.0), lane(5.0, 90.0, -3.0), hold(8.0, 90.0))["lane"])
+    }
+
+    @Test fun finishedTurnAndLeftOnFire() {
+        assertNotNull(ride(hold(10.0, 0.0), Leg(5.0, { 5 + it * 4 }, { 18.0 }), hold(6.0, 40.0))["turn"])
+        val f = ride(hold(60.0, 0.0), hold(30.0, 50.0))
+        assertTrue("$f", f["left"]!! in 79.0..82.0)
     }
 }
