@@ -63,7 +63,7 @@ struct BatteryCheckView: View {
             } header: {
                 Text("Now")
             } footer: {
-                Text("The battery sends whole percents in frame 0x200. The app adds the offset below to every state of charge it shows and uses: battery bar, Live Activity, alerts, charge estimates and ride stats. ABRP gets it only if Send SOC with offset is on in ABRP settings.")
+                Text("The battery sends whole percents in frame 0x200. The app adds the correction below to every state of charge it shows and uses: battery bar, Live Activity, alerts, charge estimates and ride stats. ABRP gets it only if Send corrected battery % is on in ABRP settings.")
             }
 
             Section {
@@ -80,7 +80,7 @@ struct BatteryCheckView: View {
                 }
                 .disabled(raw == nil)
                 if let raw, dash - raw != offset {
-                    Button("Set offset to \(signed(dash - raw))") { offset = dash - raw }
+                    Button("Set correction to \(signed(dash - raw))") { offset = dash - raw }
                 }
             } header: {
                 Text("Compare with the dash")
@@ -89,7 +89,7 @@ struct BatteryCheckView: View {
             }
 
             Section {
-                Stepper("SOC offset: \(signed(offset))", value: $offset, in: -10...10)
+                Stepper("Correction: \(signed(offset))", value: $offset, in: -10...10)
             } footer: {
                 Text("Negative lowers the app's percentage. 0 shows exactly what the battery sends.")
             }
@@ -112,11 +112,11 @@ struct BatteryCheckView: View {
                         let gaps = checks.map(\.gap)
                         LabeledContent("Gap", value: gaps.min() == gaps.max() ? signed(avg) : "\(signed(gaps.min()!)) to \(signed(gaps.max()!)), avg \(signed(avg))")
                         if avg != offset {
-                            Button("Use average gap as offset (\(signed(avg)))") { offset = avg }
+                            Button("Use average gap as correction (\(signed(avg)))") { offset = avg }
                         }
                     }
                     if gapVaries {
-                        Text("The gap changes with charge level, so the dash is probably rescaling rather than subtracting a fixed amount. A single offset will match it only around one level.")
+                        Text("The gap changes with charge level, so the dash is probably rescaling rather than subtracting a fixed amount. A single correction will match it only around one level.")
                             .font(.footnote).foregroundStyle(.orange)
                     }
                     Button("Clear readings", role: .destructive) { checks = []; SOCCheckLog.save(checks) }
@@ -127,7 +127,7 @@ struct BatteryCheckView: View {
                 }
             }
         }
-        .navigationTitle("Battery %")
+        .navigationTitle("Compare readings")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             // Start the dash number at what the app shows now.

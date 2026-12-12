@@ -41,12 +41,12 @@ struct ABRPView: View {
             Section {
                 Toggle("Include phone location", isOn: $sendGPS)
                 Toggle("Send demo data too", isOn: $sendDemo)
-                Toggle("Send SOC with offset (\(socOffset > 0 ? "+" : "")\(socOffset) %)", isOn: $adjustedSOC)
+                Toggle("Send corrected battery % (\(socOffset > 0 ? "+" : "")\(socOffset) %)", isOn: $adjustedSOC)
                 TextField("ABRP car model code (optional)", text: $carModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } footer: {
-                Text("Location uses the phone's GPS while the app is in use. The ABRP app adds its own location when it's open, so you can leave this off. Send demo data too sends a running demo's made-up numbers to ABRP as if they came from the bike: they replace its real charge level there until the bike sends again. Use it only to try ABRP out. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. SOC with offset sends the state of charge with the Battery % offset from Settings (closer to the dash) instead of the battery's own value; energy left follows it.")
+                Text("Location uses the phone's GPS while the app is in use. The ABRP app adds its own location when it's open, so you can leave this off. Send demo data too sends a running demo's made-up numbers to ABRP as if they came from the bike: they replace its real charge level there until the bike sends again. Use it only to try ABRP out. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. Send corrected battery % applies the correction you set to match the dash, instead of the battery's own value; energy left follows it.")
             }
 
             Section {

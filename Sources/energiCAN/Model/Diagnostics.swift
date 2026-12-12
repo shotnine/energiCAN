@@ -97,24 +97,25 @@ final class Diagnostics: ObservableObject {
     /// Standard OBD-II Mode 03 (stored DTCs).
     func readOBDCodes() async {
         await withISOTP {
-            let lines = try await elm.command("03", timeout: 6)
-            let bytes = Self.payload(from: lines)
-            var out: [DTC] = []
-            if let start = bytes.firstIndex(of: 0x43) {
-                var i = start + 1
-                // CAN responses carry a count byte after 0x43.
-                if (bytes.count - i) % 2 == 1 { i += 1 }
-                while i + 1 < bytes.count {
-                    let a = bytes[i], b = bytes[i + 1]
-                    if a != 0 || b != 0 {
-                        out.append(DTC(code: Self.obdCode(a, b), status: "stored", source: "OBD 03"))
-                    }
-                    i += 2
-                }
+            switch FaultCode.stored(from: try await elm.command("03", timeout: 6)) {
+            case .silent:
+                // Silence isn't the same as "no codes", so don't report it that way.
+                throw Self.failure("The bike didn't answer. Check the key is on, and that the request header is 7DF with no extended address.")
+            case .refused(let nrc):
+                throw Self.failure(String(format: "The bike refused the request (code %02X).", nrc))
+            case .codes(let codes, let missing):
+                if missing > 0 { note = "The reply was cut short: \(missing) more codes didn't arrive. Try again." }
+                return codes.map { DTC(code: $0, status: "stored", source: "OBD 03") }
             }
-            return out
         }
     }
+
+    private static func failure(_ text: String) -> NSError {
+        NSError(domain: "Diagnostics", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
+    }
+
+    /// Added under a successful read, such as a list that was cut short.
+    private var note: String?
 
     /// UDS ReadDTCInformation, reportDTCByStatusMask (19 02 FF).
     func readUDSCodes() async {
@@ -141,6 +142,8 @@ final class Diagnostics: ObservableObject {
     private func withISOTP(_ body: () async throws -> [DTC]) async {
         running = true
         message = nil
+        note = nil
+        dtcs = []
         defer { running = false }
         await elm.stopMonitor()
         do {
@@ -151,7 +154,7 @@ final class Diagnostics: ObservableObject {
             if !cea.isEmpty { try await elm.expectOK("ATCEA \(cea)") }
             let result = try await body()
             dtcs = result
-            message = result.isEmpty ? "No fault codes reported." : nil
+            message = note ?? (result.isEmpty ? "The bike reports no stored fault codes." : nil)
         } catch {
             message = error.localizedDescription
         }
@@ -187,11 +190,6 @@ final class Diagnostics: ObservableObject {
             return i
         }
         return nil
-    }
-
-    static func obdCode(_ a: UInt8, _ b: UInt8) -> String {
-        let letter = ["P", "C", "B", "U"][Int(a >> 6)]
-        return letter + String(format: "%01X%01X%02X", (a >> 4) & 0x3, a & 0xF, b)
     }
 
     static func udsStatus(_ s: UInt8) -> String {

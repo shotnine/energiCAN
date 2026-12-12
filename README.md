@@ -41,7 +41,9 @@ ELM327-compatible adapter) and works fully offline.
 - Optional one-row dash header, and a header that tucks itself away a few seconds after going live
 - Sniffer with filters, byte-change highlighting, CSV recording and a signal editor
 - Signal map import/export (`signals.json`) with a starter map for Energica
-- Bike clock sync, ride history, read-only fault codes, AT terminal
+- Bike clock sync, ride history, AT terminal
+- Fault codes: read-only, explained in plain words, with an offline lookup of 153 Energica codes
+- Battery size from your bike's VIN (typed in; only the model and year are kept)
 - km/mi and °C/°F (tap a reading to switch), first-launch unit choice
 - **Demo mode**: a simulated bike, so you can explore everything without a dongle. Ride it with a virtual throttle and brake (power, consumption and range respond), tap beside the speed to work the turn signals, and drag the 3D bike to lean and pitch it
 

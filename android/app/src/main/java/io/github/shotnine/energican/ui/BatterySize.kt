@@ -1,5 +1,16 @@
 package io.github.shotnine.energican.ui
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import io.github.shotnine.energican.model.BikeVin
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,12 +51,55 @@ fun BatterySizeScreen(model: AppModel, onMatchDash: () -> Unit, onBack: () -> Un
     val energy = model.signals.value(SignalRole.RESIDUAL_ENERGY)?.takeIf { it > 0 }
     val soc = model.signals.rawValue(SignalRole.SOC)?.takeIf { it >= 10 }
 
+    var bikeModel by Prefs.string("bike.model", "")
+    var bikeYear by Prefs.int("bike.year", 0)
+    // Not saved anywhere: only the model and year are kept, and the VIN is cleared once it's been understood.
+    var vinText by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<BikeVin?>(null) }
+    var vinProblem by remember { mutableStateOf<String?>(null) }
+    var confirmPack by remember { mutableStateOf<BatteryPack?>(null) }
+    val focus = LocalFocusManager.current
+    fun use(p: BatteryPack) { capacity = p.kWh; chargeKWh = p.chargeKWh; bikeEtaWh = p.bikeEtaWh }
+    fun decode() {
+        try {
+            val v = BikeVin.parse(vinText)
+            found = v; vinProblem = null; vinText = ""
+            bikeModel = v.model ?: ""; bikeYear = v.year ?: 0
+            focus.clearFocus()
+        } catch (e: BikeVin.Problem) { found = null; vinProblem = e.message }
+    }
+    confirmPack?.let { p ->
+        Confirm("Change the battery size?", "This also replaces the charging figures, including any you matched to the dash.", "Use %.1f kWh".format(p.kWh),
+            onDismiss = { confirmPack = null }) { use(p); confirmPack = null }
+    }
+
     Column(Modifier.fillMaxSize()) {
         Bar("Battery size", onBack)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Group("Your bike", "Picking a bike sets the capacity and the charging figures below, replacing any you changed or matched to the dash. The charging figures were measured on the 21.5 kWh pack and are scaled for the others.") {
+            Group("Find it from your VIN", "The VIN is on the frame and in your registration papers. It stays on this phone: the app keeps only the model and year.") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(vinText, { vinText = it }, Modifier.weight(1f), label = { Text("VIN (17 characters)") }, singleLine = true,
+                        textStyle = TextStyle(fontFamily = Mono),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { decode() }))
+                    TextButton({ decode() }, enabled = vinText.isNotBlank()) { Text("Check") }
+                }
+                val note = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                vinProblem?.let { Footnote(it, color = Palette.high, modifier = note) }
+                if (bikeModel.isNotEmpty()) ValueRow("Your bike", bikeModel + if (bikeYear > 0) " · $bikeYear" else "")
+                found?.let { v ->
+                    val pack = BatteryPack.all.firstOrNull { it.kWh == v.kWh }
+                    when {
+                        pack == null -> Footnote(if (v.model == null) "This is an Energica, but the app doesn't know the model. Pick the size below."
+                            else "The app doesn't have a confirmed battery size for this model. Pick it below.", color = Palette.high, modifier = note)
+                        abs(pack.kWh - capacity) < 0.05 -> Footnote("Battery size already matches this bike.", modifier = note)
+                        else -> ActionRow("Use %.1f kWh".format(pack.kWh)) { confirmPack = pack }
+                    }
+                }
+            }
+            Group("Pick your bike", "Picking a bike sets the capacity and the charging figures below, replacing any you changed or matched to the dash. The charging figures were measured on the 21.5 kWh pack and are scaled for the others.") {
                 BatteryPack.all.forEach { p ->
-                    Row(Modifier.fillMaxWidth().clickable { capacity = p.kWh; chargeKWh = p.chargeKWh; bikeEtaWh = p.bikeEtaWh }
+                    Row(Modifier.fillMaxWidth().clickable { use(p) }
                         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(p.name, Modifier.weight(1f))
                         Text("%.1f kWh".format(p.kWh), color = Palette.dim)
@@ -61,7 +115,7 @@ fun BatterySizeScreen(model: AppModel, onMatchDash: () -> Unit, onBack: () -> Un
                 ValueRow("Bike's charge estimate", "%.0f Wh per %%".format(bikeEtaWh))
                 if (energy != null && soc != null) ValueRow("Full pack from the bike's energy left", "%.1f kWh".format(energy / (soc / 100)))
             }
-            Group(footer = "Battery size doesn't change the battery %: the bike sends that itself. If it differs from the dash, set an offset here.") {
+            Group(footer = "Battery size doesn't change the battery %: the bike sends that itself. If it differs from the dash, match it here.") {
                 ValueRow("Match the battery % to the dash", "›") { onMatchDash() }
             }
         }

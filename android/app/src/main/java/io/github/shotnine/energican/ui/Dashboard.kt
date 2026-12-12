@@ -1,5 +1,8 @@
 package io.github.shotnine.energican.ui
 
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import io.github.shotnine.energican.model.LandscapeLayout
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -170,7 +173,8 @@ fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null, sli
     when (nav.top) {
         "allSignals" -> { AllSignalsScreen(model) { nav.pop() }; return }
         "planner" -> { ChargePlannerScreen(model, { nav.push("batterysize") }) { nav.pop() }; return }
-        "batterysize" -> { BatterySizeScreen(model, { nav.push("soccheck") }) { nav.pop() }; return }
+        "batterysize" -> { BatterySizeScreen(model, { nav.push("matchdash") }) { nav.pop() }; return }
+        "matchdash" -> { MatchDashScreen(model, { nav.push("soccheck") }, { nav.pop() }); return }
         "soccheck" -> { BatteryCheckScreen(model) { nav.pop() }; return }
     }
     val mode = when (fixedCharge) { null -> picked; true -> DashMode.CHARGE; false -> DashMode.RIDE }
@@ -480,6 +484,27 @@ private fun BatteryBar(soc: Double?, height: Int = 80) {
     }
 }
 
+/** The battery bar, tapped to match it to the dash. A hint says so until it's been opened or dismissed once. */
+@Composable
+private fun BatteryBlock(model: AppModel, height: Int = 80) {
+    var hintDone by Prefs.bool("soc.matchHintDone", false)
+    var matching by remember { mutableStateOf(false) }
+    val soc = model.signals.value(SignalRole.SOC)
+    fun open() {
+        // A stray touch while riding shouldn't cover the dash.
+        if (model.demo == null && (model.currentSpeedKmh ?: 0.0) >= 5) return
+        hintDone = true; matching = true
+    }
+    Column {
+        Box(Modifier.clickable(onClickLabel = "Match it to the bike's dash") { open() }) { BatteryBar(soc, height) }
+        if (!hintDone && soc != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Footnote("Doesn't match your dash? Tap the battery.", modifier = Modifier.weight(1f).clickable { open() }.padding(vertical = 8.dp))
+            IconButton({ hintDone = true }, Modifier.size(36.dp)) { Icon(Icons.Default.Close, "Dismiss hint", Modifier.size(16.dp), tint = Palette.dim) }
+        }
+    }
+    if (matching) MatchDashDialog(model) { matching = false }
+}
+
 @Composable
 private fun PowerBar(kw: Double?, maxDrive: Double = 110.0, maxRegen: Double = 40.0) {
     Canvas(Modifier.fillMaxWidth().height(10.dp).padding(horizontal = 8.dp)) {
@@ -618,7 +643,7 @@ private fun RideDash(model: AppModel, pages: List<String>, pager: PagerState, la
             }
             when {
                 landscape == null -> content()
-                (id == null || id == "speed") && columns > 1 && !editing -> SpeedPage(model, false, landscape) { editing = it }
+                (id == null || id == "speed") && columns > 1 -> SpeedPage(model, editing, landscape) { editing = it }
                 else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     landscape.top(); content(); landscape.bottom()
                 }
@@ -635,15 +660,22 @@ private fun SpeedPage(model: AppModel, editing: Boolean, landscape: LandscapeExt
     val pinned by Prefs.string("ride.pinned", "")
     var widths by Prefs.string("ride.sigWidths", "")
     val items = RideLayout.items(layoutOrder, pinned)
-    val hidden = layoutHidden.split(",").filter { it.isNotBlank() }.toSet()
+    // Landscape with columns has its own layout; one column uses the portrait one.
+    val sideways = landscape != null
+    var landStored by Prefs.string(LandscapeLayout.KEY, "")
+    var landHidden by Prefs.string(LandscapeLayout.HIDDEN_KEY, LandscapeLayout.SAME_AS_PORTRAIT)
+    val land = LandscapeLayout.load(landStored, items)
+    val hidden = LandscapeLayout.hidden(if (sideways) landHidden else LandscapeLayout.SAME_AS_PORTRAIT, layoutHidden)
     val power = model.currentPowerKW
     var socCheck by remember { mutableStateOf(false) }
 
     fun toggleHidden(id: String) {
-        layoutHidden = (if (id in hidden) hidden - id else hidden + id).sorted().joinToString(",")
+        val h = (if (id in hidden) hidden - id else hidden + id).sorted().joinToString(",")
+        if (sideways) landHidden = h else layoutHidden = h
     }
     fun unpin(id: String) = RideLayout.setPinned(RideLayout.pinned().filter { "sig:$it" != id })
     fun move(id: String, delta: Int) {
+        if (sideways) { landStored = land.move(id, delta).stored; return }
         val list = items.toMutableList()
         val i = list.indexOf(id); val j = (i + delta).coerceIn(0, list.size - 1)
         if (i < 0 || i == j) return
@@ -657,7 +689,7 @@ private fun SpeedPage(model: AppModel, editing: Boolean, landscape: LandscapeExt
         Box(modifier.onHold { menu = true }) {
             RideBlock(model, id, power, speedSize, batteryHeight)
             BlockMenu(model, id, menu, { menu = false }, widths, { widths = it }, onRearrange = { setEditing(true) },
-                onHide = { toggleHidden(id) }, onRemove = { unpin(id) }, onCheckSoc = { socCheck = true })
+                onHide = { toggleHidden(id) }, onRemove = { unpin(id) }, onCheckSoc = { socCheck = true }, sideways = sideways)
         }
     }
 
@@ -677,65 +709,102 @@ private fun SpeedPage(model: AppModel, editing: Boolean, landscape: LandscapeExt
             }
         }
     }
-    val rows = RideLayout.rows(items.filter { it !in hidden }, widths)
-
-    if (landscape != null) {
-        // Speed and power stay put on the left, sized to fit the height. The battery starts level
-        // with them on the right, above everything else, which scrolls.
-        val columns by Prefs.int("landscape.columns", 2)
-        val (left, right) = RideLayout.landscape(rows, columns)
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            if (left.isNotEmpty()) Cockpit(left.size, left.indexOf(listOf("speed")), Modifier.weight(1f).fillMaxHeight()) { i, size ->
-                model.tickCount // this is composed separately, so it has to follow the 5 Hz refresh itself
-                rowView(left[i], speedSize = size)
-            }
-            Column(Modifier.weight(right.size.toFloat()).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    right.forEachIndexed { c, col ->
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            // The demo's controls go under the first block, so the battery stays level with the left side.
-                            col.take(1).forEach { rowView(it, batteryHeight = 52) }
-                            if (c == 0) landscape.top()
-                            col.drop(1).forEach { rowView(it, batteryHeight = 52) }
+    @Composable
+    fun editCard(id: String, i: Int, count: Int) {
+        val isHidden = id in hidden
+        // In landscape a pinned signal is only hidden there, not unpinned everywhere.
+        val unpins = id.startsWith("sig:") && !sideways
+        Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(14.dp))
+            .border(1.dp, Palette.drive.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).padding(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(blockName(model, id), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (id.startsWith("sig:")) {
+                    var wMenu by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton({ wMenu = true }) { Text(widthLabel(RideLayout.width(id, widths))) }
+                        DropdownMenu(wMenu, { wMenu = false }) {
+                            (1..4).forEach { n -> DropdownMenuItem(text = { Text(widthLabel(n)) }, onClick = { widths = RideLayout.setWidth(n, id, widths); wMenu = false }) }
                         }
                     }
                 }
-                landscape.bottom()
+                IconButton({ move(id, -1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move up") }
+                IconButton({ move(id, 1) }, enabled = i < count - 1) { Icon(Icons.Default.ArrowDownward, "Move down") }
+                if (sideways) {
+                    val onLeft = id in land.left
+                    IconButton({ landStored = land.switchSide(id).stored }) {
+                        Icon(if (onLeft) Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.ArrowBack,
+                            if (onLeft) "Move to the right side" else "Move to the left side")
+                    }
+                }
+                IconButton({ if (unpins) unpin(id) else toggleHidden(id) }) {
+                    Icon(if (unpins) Icons.Default.Close else if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        if (unpins) "Remove" else if (isHidden) "Show" else "Hide")
+                }
+            }
+            Box(Modifier.fillMaxWidth().heightIn(min = 24.dp).alpha(if (isHidden) 0.25f else 0.8f)) {
+                RideBlock(model, id, power, if (sideways) 70 else 150, if (sideways) 52 else 80)
+            }
+        }
+    }
+
+    val rows = RideLayout.rows(items.filter { it !in hidden }, widths)
+
+    if (landscape != null) {
+        if (editing) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Footnote("Landscape layout. Move blocks with the arrows.", modifier = Modifier.weight(1f))
+                    TextButton({ landStored = ""; landHidden = LandscapeLayout.SAME_AS_PORTRAIT }) { Text("Reset") }
+                    Button({ setEditing(false) }) { Text("Done") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    listOf("Left: stays put" to land.left,
+                        (if (land.right.lastOrNull() == "battery") "Right: scrolls, battery stays at the bottom" else "Right: scrolls") to land.right).forEach { (title, side) ->
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Footnote(title)
+                            side.forEachIndexed { i, id -> androidx.compose.runtime.key(id) { editCard(id, i, side.size) } }
+                        }
+                    }
+                }
+            }
+        } else {
+            // The left side stays put, its speed sized to fit the height; the right side scrolls.
+            // A battery at the bottom right stays in view below the scrolling part.
+            val columns by Prefs.int("landscape.columns", 2)
+            val left = RideLayout.rows(land.left.filter { it !in hidden }, widths)
+            val visible = land.right.filter { it !in hidden }
+            val batteryLast = visible.lastOrNull() == "battery"
+            val right = LandscapeLayout.columns(RideLayout.rows(if (batteryLast) visible.dropLast(1) else visible, widths), columns - 1)
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                if (left.isNotEmpty()) Cockpit(left.size, left.indexOf(listOf("speed")), Modifier.weight(1f).fillMaxHeight()) { i, size ->
+                    model.tickCount // this is composed separately, so it has to follow the 5 Hz refresh itself
+                    left.getOrNull(i)?.let { rowView(it, speedSize = size, batteryHeight = 52) }
+                }
+                Column(Modifier.weight(right.size.toFloat()).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = if (batteryLast) 0.dp else 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        landscape.top()
+                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                            right.forEach { col ->
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    col.forEach { rowView(it, speedSize = 100, batteryHeight = 52) }
+                                }
+                            }
+                        }
+                        landscape.bottom()
+                    }
+                    if (batteryLast) Box(Modifier.padding(bottom = 6.dp)) { rowView(listOf("battery"), batteryHeight = 52) }
+                }
             }
         }
     } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (editing) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Footnote("Move blocks with the arrows. Tap the eye to hide one.", modifier = Modifier.weight(1f))
+                Footnote((if (landscape == null && !phoneLandscape()) "Portrait layout. " else "") + "Move blocks with the arrows. Tap the eye to hide one.", modifier = Modifier.weight(1f))
                 Button({ setEditing(false) }) { Text("Done") }
             }
-            items.forEachIndexed { i, id ->
-                val isSig = id.startsWith("sig:")
-                val isHidden = id in hidden
-                Column(Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(14.dp))
-                    .border(1.dp, Palette.drive.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).padding(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(blockName(model, id), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                        if (isSig) {
-                            var wMenu by remember { mutableStateOf(false) }
-                            Box {
-                                TextButton({ wMenu = true }) { Text(widthLabel(RideLayout.width(id, widths))) }
-                                DropdownMenu(wMenu, { wMenu = false }) {
-                                    (1..4).forEach { n -> DropdownMenuItem(text = { Text(widthLabel(n)) }, onClick = { widths = RideLayout.setWidth(n, id, widths); wMenu = false }) }
-                                }
-                            }
-                        }
-                        IconButton({ move(id, -1) }, enabled = i > 0) { Icon(Icons.Default.ArrowUpward, "Move up") }
-                        IconButton({ move(id, 1) }, enabled = i < items.size - 1) { Icon(Icons.Default.ArrowDownward, "Move down") }
-                        IconButton({ if (isSig) unpin(id) else toggleHidden(id) }) {
-                            Icon(if (isSig) Icons.Default.Close else if (isHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                if (isSig) "Remove" else if (isHidden) "Show" else "Hide")
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth().heightIn(min = 24.dp).alpha(if (isHidden) 0.25f else 0.8f)) { RideBlock(model, id, power) }
-                }
-            }
+            items.forEachIndexed { i, id -> editCard(id, i, items.size) }
             TextButton({ layoutOrder = ""; layoutHidden = "" }) { Text("Reset layout") }
         } else {
             // Tablets in landscape keep the normal bars and scroll as one page.
@@ -752,13 +821,7 @@ private fun SpeedPage(model: AppModel, editing: Boolean, landscape: LandscapeExt
             }
         }
     }
-    if (socCheck) {
-        androidx.compose.ui.window.Dialog({ socCheck = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = Color.Black) {
-                BatteryCheckScreen(model) { socCheck = false }
-            }
-        }
-    }
+    if (socCheck) MatchDashDialog(model) { socCheck = false }
 }
 
 /**
@@ -803,13 +866,13 @@ private fun blockName(model: AppModel, id: String) =
 /** The hold menu on a ride-screen block. */
 @Composable
 private fun BlockMenu(model: AppModel, id: String, expanded: Boolean, onClose: () -> Unit, widths: String, setWidths: (String) -> Unit,
-                      onRearrange: () -> Unit, onHide: () -> Unit, onRemove: () -> Unit, onCheckSoc: () -> Unit = {}) {
+                      onRearrange: () -> Unit, onHide: () -> Unit, onRemove: () -> Unit, onCheckSoc: () -> Unit = {}, sideways: Boolean = false) {
     var speedSource by Prefs.string("speedSource", "dash")
     DropdownMenu(expanded, onClose) {
         DropdownMenuItem(text = { Text("Rearrange screen") }, leadingIcon = { Icon(Icons.Default.Dashboard, null) },
             onClick = { onClose(); onRearrange() })
         if (id == "battery") {
-            DropdownMenuItem(text = { Text("Check battery % against the dash") }, leadingIcon = { Icon(Icons.Default.BatteryChargingFull, null) },
+            DropdownMenuItem(text = { Text("Match battery % to the dash") }, leadingIcon = { Icon(Icons.Default.BatteryChargingFull, null) },
                 onClick = { onClose(); onCheckSoc() })
         }
         if (id == "speed") {
@@ -827,9 +890,10 @@ private fun BlockMenu(model: AppModel, id: String, expanded: Boolean, onClose: (
                     leadingIcon = { if (RideLayout.width(id, widths) == n) Icon(Icons.Default.CheckCircle, null) },
                     onClick = { setWidths(RideLayout.setWidth(n, id, widths)); onClose() })
             }
+            if (sideways) DropdownMenuItem(text = { Text("Hide in landscape") }, leadingIcon = { Icon(Icons.Default.VisibilityOff, null) }, onClick = { onClose(); onHide() })
             DropdownMenuItem(text = { Text("Remove from ride screen") }, onClick = { onClose(); onRemove() })
         } else {
-            DropdownMenuItem(text = { Text("Hide") }, leadingIcon = { Icon(Icons.Default.VisibilityOff, null) }, onClick = { onClose(); onHide() })
+            DropdownMenuItem(text = { Text(if (sideways) "Hide in landscape" else "Hide") }, leadingIcon = { Icon(Icons.Default.VisibilityOff, null) }, onClick = { onClose(); onHide() })
         }
     }
 }
@@ -857,7 +921,7 @@ private fun RideBlock(model: AppModel, id: String, power: Double?, speedSize: In
         }
         "range" -> RangeRow(model)
         "rangeAtSpeeds" -> RangeAtSpeeds(model)
-        "battery" -> BatteryBar(model.signals.value(SignalRole.SOC), batteryHeight)
+        "battery" -> BatteryBlock(model, batteryHeight)
         "cells" -> CellPanel(model)
         "spreadLog" -> SpreadRecordCard(model)
         else -> if (id.startsWith("sig:")) {
@@ -1416,7 +1480,7 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
         else sig.value(SignalRole.MAINS_VOLTAGE)?.let { v -> s.mainsA?.let { a -> v * a / 1000 } }
     val power = when (powerSource) { "charger" -> charger; "wall" -> wall; else -> model.currentPowerKW?.let { abs(it) } }
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        BatteryBar(sig.value(SignalRole.SOC))
+        BatteryBlock(model)
         Card {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (s.session.charging) Icons.Default.Bolt else Icons.Default.Power, null, tint = if (s.session.charging) Palette.drive else Palette.dim)

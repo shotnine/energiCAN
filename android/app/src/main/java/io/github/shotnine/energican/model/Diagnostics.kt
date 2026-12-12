@@ -60,20 +60,19 @@ class Diagnostics(private val elm: Elm327, private val frames: FrameStore) {
         }
     }
 
+    /** Added under a successful read, such as a list that was cut short. */
+    private var note: String? = null
+
     suspend fun readObdCodes() = withIsoTp {
-        val bytes = payload(elm.command("03", 6.0))
-        val out = ArrayList<Dtc>()
-        val start = bytes.indexOf(0x43)
-        if (start >= 0) {
-            var i = start + 1
-            if ((bytes.size - i) % 2 == 1) i++
-            while (i + 1 < bytes.size) {
-                val a = bytes[i]; val b = bytes[i + 1]
-                if (a != 0 || b != 0) out += Dtc(obdCode(a, b), "stored", "OBD 03")
-                i += 2
+        when (val r = FaultCode.stored(elm.command("03", 6.0))) {
+            // Silence isn't the same as "no codes", so don't report it that way.
+            is FaultCode.Reply.Silent -> throw Exception("The bike didn't answer. Check the key is on, and that the request header is 7DF with no extended address.")
+            is FaultCode.Reply.Refused -> throw Exception("The bike refused the request (code %02X).".format(r.code))
+            is FaultCode.Reply.Codes -> {
+                if (r.missing > 0) note = "The reply was cut short: ${r.missing} more codes didn't arrive. Try again."
+                r.codes.map { Dtc(it, "stored", OBD) }
             }
         }
-        out
     }
 
     suspend fun readUdsCodes() = withIsoTp {
@@ -96,6 +95,8 @@ class Diagnostics(private val elm: Elm327, private val frames: FrameStore) {
     private suspend fun withIsoTp(body: suspend () -> List<Dtc>) {
         running = true
         message = null
+        note = null
+        dtcs = emptyList()
         try {
             elm.stopMonitor()
             elm.expectOK("ATCAF1")
@@ -105,7 +106,7 @@ class Diagnostics(private val elm: Elm327, private val frames: FrameStore) {
             if (cea.isNotEmpty()) elm.expectOK("ATCEA $cea")
             val result = body()
             dtcs = result
-            message = if (result.isEmpty()) "No fault codes reported." else null
+            message = note ?: if (result.isEmpty()) "The bike reports no stored fault codes." else null
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             message = e.message
         } finally {
@@ -115,6 +116,8 @@ class Diagnostics(private val elm: Elm327, private val frames: FrameStore) {
     }
 
     companion object {
+        const val OBD = "OBD 03"
+
         fun payload(lines: List<String>): List<Int> {
             val bytes = ArrayList<Int>()
             for (raw in lines) {
@@ -133,8 +136,6 @@ class Diagnostics(private val elm: Elm327, private val frames: FrameStore) {
             for (i in 0..bytes.size - pattern.size) if (bytes.subList(i, i + pattern.size) == pattern) return i
             return null
         }
-
-        fun obdCode(a: Int, b: Int) = listOf("P", "C", "B", "U")[a shr 6] + "%01X%01X%02X".format((a shr 4) and 3, a and 0xF, b)
 
         fun udsStatus(s: Int): String {
             val parts = ArrayList<String>()

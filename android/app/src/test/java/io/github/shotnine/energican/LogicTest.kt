@@ -102,8 +102,8 @@ class LogicTest {
     }
 
     @Test fun diagnosticsParsing() {
-        assertEquals("P0123", Diagnostics.obdCode(0x01, 0x23))
-        assertEquals("U0100", Diagnostics.obdCode(0xC1, 0x00))
+        assertEquals("P0123", io.github.shotnine.energican.model.FaultCode.format(0x01, 0x23))
+        assertEquals("U0100", io.github.shotnine.energican.model.FaultCode.format(0xC1, 0x00))
         assertEquals(listOf(0x59, 0x02, 0xFF), Diagnostics.payload(listOf("00A", "0: 59 02 FF")))
     }
 
@@ -112,16 +112,53 @@ class LogicTest {
         org.junit.Assert.assertEquals(mapOf(22.5 to (20.8 to 171.0), 21.5 to (19.9 to 163.0), 13.4 to (12.4 to 102.0)), m)
     }
 
-    @Test fun landscapeKeepsRidingBlocksLeftAndBatteryFirst() {
-        val L = io.github.shotnine.energican.model.RideLayout
-        val rows = L.sections.map { listOf(it) }
-        for (n in 2..3) {
-            val (left, right) = L.landscape(rows, n)
-            org.junit.Assert.assertEquals(listOf("modes", "indicators", "speed", "power", "powerBar"), left.flatten())
-            org.junit.Assert.assertEquals("battery", right[0][0][0])
-            org.junit.Assert.assertEquals(n - 1, right.size)
-            org.junit.Assert.assertEquals(rows.flatten().toSet(), (left + right.flatten()).flatten().toSet())
-        }
-        org.junit.Assert.assertEquals(1, L.landscape(listOf(listOf("speed")), 3).second.size)
+    @Test fun landscapeLayoutIsKeptApartFromPortrait() {
+        val all = io.github.shotnine.energican.model.RideLayout.sections + "sig:a"
+        fun load(s: String, p: List<String> = all) = io.github.shotnine.energican.model.LandscapeLayout.load(s, p)
+        val d = load("")
+        assertEquals(listOf("modes", "indicators", "speed", "power", "powerBar"), d.left)
+        assertEquals("battery", d.right.last())
+        assertEquals(d, load(d.stored))
+        val moved = d.switchSide("battery").switchSide("peaks").switchSide("peaks").move("speed", -1)
+        assertEquals(moved, load(moved.stored))
+        assertEquals("battery", moved.left.last()); assertEquals("peaks", moved.right.last()); assertEquals("speed", moved.left[1])
+        assertEquals(listOf("sig:b", "battery"), load(d.stored, all + "sig:b").right.takeLast(2))   // new blocks go above the battery
+        assertEquals(false, "sig:a" in load(d.stored, all - "sig:a").right)
+        assertEquals(d, d.move("modes", -1)); assertEquals(all.toSet(), (moved.left + moved.right).toSet())
+        val C = io.github.shotnine.energican.model.LandscapeLayout.Companion
+        assertEquals(setOf("peaks"), C.hidden("*", "peaks")); assertEquals(emptySet<String>(), C.hidden("", "peaks"))
+        val rows = d.right.map { listOf(it) }
+        for (n in 1..2) assertEquals(n, C.columns(rows, n).size)
+        assertEquals(rows, C.columns(rows, 2).flatten()); assertEquals(1, C.columns(emptyList(), 2).size)
+    }
+
+    @Test fun vinGivesModelYearAndPack() {
+        val B = io.github.shotnine.energican.model.BikeVin.Companion
+        fun vin(m: Char, y: Char = 'P') = "ZNN${m}2B1A0${y}S001234"
+        val want = mapOf('G' to 13.4, 'V' to 13.4, 'S' to 13.4, 'P' to 21.5, 'L' to 21.5, 'R' to 21.5, 'D' to 21.5, 'T' to 21.5, 'Z' to 21.5, 'F' to 22.5, 'K' to null, 'X' to null)
+        want.forEach { (c, k) -> B.parse(vin(c)).let { assertEquals(k, it.kWh); assertEquals(2023, it.year); assertEquals(c == 'X', it.model == null) } }
+        "FGHJKLMNPRSTVWXYZ".forEachIndexed { i, c -> assertEquals(2015 + i, B.parse(vin('F', c)).year) }
+        assertEquals("Experia", B.parse(" znnf2b1a0 ps-001234\n").model)
+        for (bad in listOf("", "ZNNF2", "ZDMF2B1A0PS001234", "ZNNF2B1A0PSO01234"))
+            org.junit.Assert.assertThrows(io.github.shotnine.energican.model.BikeVin.Problem::class.java) { B.parse(bad) }
+    }
+
+    @Test fun storedFaultCodes() {
+        val F = io.github.shotnine.energican.model.FaultCode.Companion
+        assertEquals(io.github.shotnine.energican.model.FaultCode.Reply.Silent, F.stored(listOf("NO DATA")))
+        assertEquals(io.github.shotnine.energican.model.FaultCode.Reply.Codes(emptyList(), 0), F.stored(listOf("4300")))
+        assertEquals(io.github.shotnine.energican.model.FaultCode.Reply.Codes(listOf("P0514", "U0111"), 0), F.stored(listOf("SEARCHING...", "43 02 05 14 C1 11")))
+        assertEquals(io.github.shotnine.energican.model.FaultCode.Reply.Refused(0x11), F.stored(listOf("7F0311")))
+        // 39 codes as one bike sends them, in an 80-byte reply whose last frame is padded.
+        val reply = listOf(0x43, 0x27, 0x05, 0x62, 0x10, 0x00) + (1..37).flatMap { listOf(0x20, it) }
+        val frames = listOf(reply.take(6)) + reply.drop(6).chunked(7).map { it + List(7 - it.size) { 0xAA } }
+        val lines = listOf("050") + frames.mapIndexed { i, f -> "%X:".format(i % 16) + f.joinToString("") { "%02X".format(it) } }
+        val got = F.stored(lines) as io.github.shotnine.energican.model.FaultCode.Reply.Codes
+        assertEquals(39, got.codes.size); assertEquals(listOf("P0562", "P1000", "P2001"), got.codes.take(3)); assertEquals(0, got.missing)
+        val cut = F.stored(lines.take(5)) as io.github.shotnine.energican.model.FaultCode.Reply.Codes
+        assertEquals(39, cut.codes.size + cut.missing)
+        assertEquals(153, F.all.size); assertEquals(153, F.all.map { it.code }.toSet().size); assertEquals(10, F.areas.size)
+        assertEquals("Battery", F.find("p1046")!!.area); assertEquals(true, F.find("P0514")!!.lamp); assertEquals(null, F.find("P1050")!!.lamp)
+        assertEquals(3, F.search("coolant pump").size)
     }
 }

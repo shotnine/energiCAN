@@ -55,7 +55,8 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
         "signals" -> { SignalsList(model, nav); return }
         "logs" -> { LogsScreen(model) { nav.pop() }; return }
         "abrp" -> { ABRPScreen(model) { nav.pop() }; return }
-        "batterysize" -> { BatterySizeScreen(model, { nav.push("soccheck") }) { nav.pop() }; return }
+        "batterysize" -> { BatterySizeScreen(model, { nav.push("matchdash") }) { nav.pop() }; return }
+        "matchdash" -> { MatchDashScreen(model, { nav.push("soccheck") }, { nav.pop() }); return }
         "soccheck" -> { BatteryCheckScreen(model) { nav.pop() }; return }
         "notice" -> { Column { Bar("Safety notice", { nav.pop() }); RiskNotice() }; return }
         "screen:sniffer", "screen:rides", "screen:diagnostics" -> {
@@ -171,6 +172,14 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                     Segmented(listOf("always" to "Always", "connected" to "Connected", "off" to "Off"), keepOn) { keepOn = it }
                 }
             }
+            Group("Battery", "If the app's battery % differs from your dash, press − or + until it matches, or tap the battery on the Dash or Charge screen. Battery size is used for charge times, ABRP and range.") {
+                model.tickCount // refresh with new data
+                var socOffset by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0)
+                val soc = model.signals.value(io.github.shotnine.energican.model.SignalRole.SOC)
+                ValueRow("Battery size", "%.1f kWh  ›".format(io.github.shotnine.energican.model.BatteryPack.capacityKWh)) { nav.push("batterysize") }
+                StepperRow("Battery % correction", correctionLabel(socOffset) + (soc?.let { " · app shows ${f0(it)} %" } ?: ""),
+                    { socOffset = maxOf(-10, socOffset - 1) }, { socOffset = minOf(10, socOffset + 1) })
+            }
             Group("Ride modes (experimental)", if (whileMoving)
                 "⚠️ Changes while moving are on. A new ride mode or regen level changes how the bike accelerates and slows the moment it lands, and the app takes a second or two to send it. Only change modes when upright, steady and with the throttle settled, never mid-corner or while braking. You're responsible for using this safely."
             else "Tap the mode and regen buttons on the Ride screen to change them. Only works while the bike is stopped unless you allow it while moving. The app checks the bike actually switched. Changes are logged with the charge commands.") {
@@ -212,13 +221,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 if (autoHideHeader) StepperRow("After", "${autoHideSeconds.toInt()} s",
                     { autoHideSeconds = maxOf(2.0, autoHideSeconds - 1) }, { autoHideSeconds = minOf(30.0, autoHideSeconds + 1) })
             }
-            Group("Battery", "Pick your bike under Battery size (Experia 22.5 kWh, + models 21.5 kWh); it's used for charge times, ABRP and range, not for the battery %. The app shows the battery's own state of charge, which can read 1–2 % above the dash. The offset is added to every percentage the app shows and uses; ABRP gets the battery's own value unless you turn on Send SOC with offset there. Check against the dash compares the two side by side and can set the offset for you; you can also hold the battery bar on the ride screen.") {
-                var socOffset by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0)
-                ValueRow("Battery size", "%.1f kWh  ›".format(io.github.shotnine.energican.model.BatteryPack.capacityKWh)) { nav.push("batterysize") }
-                ValueRow("Check against the dash", (if (socOffset == 0) "No offset" else "%+d %%".format(socOffset)) + "  ›") { nav.push("soccheck") }
-                StepperRow("SOC offset", "%+d %%".format(socOffset), { socOffset = maxOf(-10, socOffset - 1) }, { socOffset = minOf(10, socOffset + 1) })
-            }
-            Group("Screen", "On a phone in landscape the Dash and Charge screens swap the title and tab bars for one slim bar; its menu at the top left has the other tabs. The ride screen is split into columns (2 by default): ride mode, speed and power stay put on the left, and the battery and everything else scroll on the right. Turn with phone follows the phone's auto-rotate setting.") {
+            Group("Screen", "On a phone in landscape the Dash and Charge screens swap the title and tab bars for one slim bar; its menu at the top left has the other tabs. The ride screen is split into columns (2 by default): the left stays put and the right scrolls, with the battery at the bottom. Landscape keeps its own arrangement: hold any block while in landscape to change it. Turn with phone follows the phone's auto-rotate setting.") {
                 var orientation by Prefs.string("screen.orientation", "portrait")
                 var columns by Prefs.int("landscape.columns", 2)
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {

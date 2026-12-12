@@ -145,6 +145,25 @@ struct SettingsView: View {
                     Text("Go live starts the live dashboard as soon as the dongle connects. Charge view switches to Charge when the bike is plugged in and back to Ride when unplugged. Keep screen on stops the phone locking while the app is open.")
                 }
                 Section {
+                    NavigationLink {
+                        BatterySizeView()
+                    } label: {
+                        LabeledContent("Battery size", value: String(format: "%.1f kWh", capacityKWh))
+                    }
+                    Stepper(value: $socOffset, in: -10...10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Battery % correction: \(MatchDashView.label(socOffset))")
+                            if let soc = signals.value(for: .soc) {
+                                Text("App shows \(Int(soc.rounded())) %").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Battery")
+                } footer: {
+                    Text("If the app's battery % differs from your dash, press − or + until it matches, or tap the battery on the Dash or Charge screen. Battery size is used for charge times, ABRP and range.")
+                }
+                Section {
                     Toggle("Ride mode and regen controls", isOn: guarded($modes.enabled, ack: "ack.modeControls",
                         title: "Turn on ride mode and regen controls?",
                         message: "The app will be able to change your bike's ride mode and regen level, which changes how it accelerates and slows down. This uses community-researched commands, not an official feature. Use at your own risk."))
@@ -229,23 +248,6 @@ struct SettingsView: View {
                     Text("One-row header puts Ride/Charge and the live or demo button on one line. Hide header tucks those controls away a few seconds after you go live or start a demo, so more of the dash fits; tap the arrow at the top left to bring them back.")
                 }
                 Section {
-                    NavigationLink {
-                        BatterySizeView()
-                    } label: {
-                        LabeledContent("Battery size", value: String(format: "%.1f kWh", capacityKWh))
-                    }
-                    NavigationLink {
-                        BatteryCheckView()
-                    } label: {
-                        LabeledContent("Check against the dash", value: socOffset == 0 ? "No offset" : (socOffset > 0 ? "+\(socOffset) %" : "\(socOffset) %"))
-                    }
-                    Stepper("SOC offset: \(socOffset > 0 ? "+" : "")\(socOffset) %", value: $socOffset, in: -10...10)
-                } header: {
-                    Text("Battery")
-                } footer: {
-                    Text("Pick your bike under Battery size (Experia 22.5 kWh, + models 21.5 kWh); it's used for charge times, ABRP and range, not for the battery %. The app shows the battery's own state of charge, which can read 1–2 % above the dash. The offset is added to every percentage the app shows and uses; ABRP gets the battery's own value unless you turn on Send SOC with offset there. Check against the dash compares the two side by side and can set the offset for you; you can also hold the battery bar on the ride screen.")
-                }
-                Section {
                     Picker("Orientation", selection: $orientation) {
                         Text("Portrait").tag("portrait")
                         Text("Turn with phone").tag("auto")
@@ -262,7 +264,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Screen")
                 } footer: {
-                    Text("In landscape the Dash and Charge screens swap the title and tab bars for one slim bar; its menu at the top left has the other tabs. The ride screen is split into columns (2 by default): ride mode, speed and power stay put on the left, and the battery and everything else scroll on the right. Turn with phone follows the phone (portrait lock in Control Centre still applies).")
+                    Text("In landscape the Dash and Charge screens swap the title and tab bars for one slim bar; its menu at the top left has the other tabs. The ride screen is split into columns (2 by default): the left stays put and the right scrolls, with the battery at the bottom. Landscape keeps its own arrangement: hold any block while in landscape to change it. Turn with phone follows the phone (portrait lock in Control Centre still applies).")
                 }
                 Section("Units") {
                     Picker("Distance and speed", selection: $useMiles) {
@@ -625,10 +627,66 @@ struct RideLayoutEditor: View {
     @AppStorage("ride.layout") private var order = ""
     @AppStorage("ride.layoutHidden") private var hidden = ""
     @AppStorage("ride.pageOrder") private var pageOrder = ""
+    @AppStorage(LandscapeLayout.key) private var landStored = ""
+    @AppStorage(LandscapeLayout.hiddenKey) private var landHidden = LandscapeLayout.sameAsPortrait
+    @State private var sideways = false
+
+    private var land: LandscapeLayout {
+        LandscapeLayout(stored: landStored, portrait: RideLayout.items(order: order, pinned: pinned))
+    }
+
+    /// One side of the landscape layout. The arrow moves a block across; dragging reorders within the side.
+    private func landSide(_ title: String, _ path: WritableKeyPath<LandscapeLayout, [String]>, footer: String) -> some View {
+        let off = LandscapeLayout.hidden(landHidden, portrait: hidden)
+        return Section {
+            ForEach(land[keyPath: path], id: \.self) { id in
+                HStack {
+                    Button {
+                        landHidden = off.symmetricDifference([id]).sorted().joined(separator: ",")
+                    } label: {
+                        HStack {
+                            Image(systemName: off.contains(id) ? "circle" : "checkmark.circle.fill")
+                                .foregroundStyle(off.contains(id) ? Color.secondary : Color.green)
+                            Text(name(id)).foregroundStyle(Color.primary)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    Button {
+                        var l = land
+                        l.switchSide(id)
+                        withAnimation { landStored = l.stored }
+                    } label: { Image(systemName: path == \.left ? "arrow.down" : "arrow.up").padding(6) }
+                        .accessibilityLabel(path == \.left ? "Move to the right side" : "Move to the left side")
+                }
+                .buttonStyle(.borderless)
+            }
+            .onMove { from, to in
+                var l = land
+                l[keyPath: path].move(fromOffsets: from, toOffset: to)
+                landStored = l.stored
+            }
+        } header: {
+            Text(title)
+        } footer: {
+            Text(footer)
+        }
+    }
 
     var body: some View {
         let hiddenSet = Set(hidden.split(separator: ",").map(String.init))
         List {
+            Section {
+                Picker("Layout", selection: $sideways) {
+                    Text("Portrait").tag(false)
+                    Text("Landscape").tag(true)
+                }
+                .pickerStyle(.segmented)
+            }
+            if sideways {
+                landSide("Left side", \.left, footer: "Stays put while you ride.")
+                landSide("Right side", \.right, footer: "Scrolls. The battery bar stays in view when it's last. Tap a block to show or hide it in landscape only; the arrow moves it to the other side. With 1 column in landscape, the portrait layout is used.")
+            } else {
             Section {
                 ForEach(RideLayout.items(order: order, pinned: pinned), id: \.self) { id in
                     Button {
@@ -659,6 +717,7 @@ struct RideLayoutEditor: View {
             } footer: {
                 Text("Tap to show or hide a block (tapping a pinned signal removes it). You can also hold any block on the ride screen to rearrange it there. Newly added items go to the bottom.")
             }
+            }
             Section {
                 ForEach(RideLayout.ordered(pageOrder, all: RideLayout.pages), id: \.self) { id in
                     Text(RideLayout.name(id))
@@ -674,7 +733,11 @@ struct RideLayoutEditor: View {
                 Text("Turn pages on or off in Settings → Ride screen.")
             }
             Section {
-                Button("Reset to default") { order = ""; hidden = ""; pageOrder = "" }
+                if sideways {
+                    Button("Reset landscape layout") { landStored = ""; landHidden = LandscapeLayout.sameAsPortrait }
+                } else {
+                    Button("Reset to default") { order = ""; hidden = ""; pageOrder = "" }
+                }
             }
         }
         .environment(\.editMode, .constant(.active))

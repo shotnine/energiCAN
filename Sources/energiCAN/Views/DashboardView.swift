@@ -507,6 +507,46 @@ private struct BatteryBar: View {
     }
 }
 
+/// The battery bar, tapped to match it to the dash. A hint says so until it's been opened or dismissed once.
+private struct BatteryBlock: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var signals: SignalStore
+    var height: CGFloat = 80
+    @AppStorage("soc.matchHintDone") private var hintDone = false
+    @State private var matching = false
+
+    var body: some View {
+        let soc = signals.value(for: .soc)
+        VStack(spacing: 6) {
+            BatteryBar(soc: soc, height: height)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: open)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Match it to the bike's dash")
+            if !hintDone, soc != nil {
+                HStack(spacing: 4) {
+                    Button("Doesn't match your dash? Tap the battery.", action: open)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { withAnimation { hintDone = true } } label: {
+                        Image(systemName: "xmark").frame(width: 36, height: 28).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Dismiss hint")
+                }
+                .buttonStyle(.plain)
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .sheet(isPresented: $matching) { MatchDashSheet() }
+    }
+
+    private func open() {
+        // A stray touch while riding shouldn't cover the dash.
+        guard model.demo != nil || (model.currentSpeedKmh ?? 0) < 5 else { return }
+        hintDone = true
+        matching = true
+    }
+}
+
 /// Power from regen (left, cyan) to drive (right, green), centred on zero.
 private struct PowerBar: View {
     let kw: Double?
@@ -720,6 +760,8 @@ private struct RideDash: View {
     @AppStorage("ride.countersPage") private var countersPage = true
     @AppStorage("ride.layout") private var layoutOrder = ""
     @AppStorage("ride.layoutHidden") private var layoutHidden = ""
+    @AppStorage(LandscapeLayout.key) private var landStored = ""
+    @AppStorage(LandscapeLayout.hiddenKey) private var landHidden = LandscapeLayout.sameAsPortrait
     @AppStorage("ride.pageOrder") private var pageOrder = ""
     @AppStorage("speedSource") private var speedSource = "dash"
     @AppStorage("ride.showSpeedSource") private var showSpeedSource = true
@@ -731,6 +773,23 @@ private struct RideDash: View {
     @AppStorage("landscape.columns") private var landscapeColumns = 2
     @EnvironmentObject var counters: CounterStore
     @EnvironmentObject var batteryAlerts: BatteryAlertStore
+
+    /// Landscape with columns has its own layout; one column uses the portrait one.
+    private var sideways: Bool { landscape != nil && landscapeColumns > 1 }
+
+    private var land: LandscapeLayout {
+        LandscapeLayout(stored: landStored, portrait: RideLayout.items(order: layoutOrder, pinned: pinnedRaw))
+    }
+
+    private var hiddenBlocks: Set<String> {
+        sideways ? LandscapeLayout.hidden(landHidden, portrait: layoutHidden) : Set(layoutHidden.split(separator: ",").map(String.init))
+    }
+
+    private func changeLand(_ change: (inout LandscapeLayout) -> Void) {
+        var l = land
+        change(&l)
+        withAnimation { landStored = l.stored }
+    }
 
     private var pages: [String] {
         RideLayout.visiblePages(order: pageOrder, trip: tripPage, counters: countersPage, tilt: tiltPage)
@@ -747,8 +806,9 @@ private struct RideDash: View {
                 case "tilt": scrolling { TiltPage() }.transition(.push(from: .trailing))
                 case "counters": scrolling { CountersPage() }.transition(.push(from: .trailing))
                 default:
-                    if landscape != nil, landscapeColumns > 1, !editingLayout { landscapeSpeedPage }
-                    else { scrolling { speedPage } }
+                    if !sideways { scrolling { speedPage } }
+                    else if editingLayout { landscapeEditor }
+                    else { landscapeSpeedPage }
                 }
             }
             .id(current)
@@ -797,45 +857,81 @@ private struct RideDash: View {
         }
     }
 
-    /// Landscape: speed and power stay put on the left, sized to fit the height. The battery starts level
-    /// with them on the right, above everything else, which scrolls.
+    /// Landscape: the left side stays put, its speed sized to fit the height; the right side scrolls.
+    /// A battery at the bottom right stays in view below the scrolling part.
     private var landscapeSpeedPage: some View {
         let power = model.currentPowerKW
-        let hidden = Set(layoutHidden.split(separator: ",").map(String.init))
-        let rows = RideLayout.rows(RideLayout.items(order: layoutOrder, pinned: pinnedRaw).filter { !hidden.contains($0) },
-                                   widths: sigWidths)
-        let split = RideLayout.landscape(rows, count: landscapeColumns)
-        return ColumnSplit(units: (split.left.isEmpty ? [] : [1]) + [split.right.count]) {
-            if !split.left.isEmpty {
+        let hidden = hiddenBlocks, layout = land
+        let left = RideLayout.rows(layout.left.filter { !hidden.contains($0) }, widths: sigWidths)
+        var rest = layout.right.filter { !hidden.contains($0) }
+        let batteryLast = rest.last == "battery"
+        if batteryLast { rest.removeLast() }
+        let right = LandscapeLayout.columns(RideLayout.rows(rest, widths: sigWidths), count: landscapeColumns - 1)
+        return ColumnSplit(units: (left.isEmpty ? [] : [1]) + [right.count]) {
+            if !left.isEmpty {
                 // The biggest speed that fits; if nothing does (many blocks), the column scrolls.
                 ViewThatFits(in: .vertical) {
-                    cockpit(split.left, power: power, speedSize: 150)
-                    cockpit(split.left, power: power, speedSize: 125)
-                    cockpit(split.left, power: power, speedSize: 100)
-                    ScrollView { cockpit(split.left, power: power, speedSize: 100) }
+                    cockpit(left, power: power, speedSize: 150)
+                    cockpit(left, power: power, speedSize: 125)
+                    cockpit(left, power: power, speedSize: 100)
+                    ScrollView { cockpit(left, power: power, speedSize: 100) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            ScrollView {
-                VStack(spacing: 14) {
-                    HStack(alignment: .top, spacing: 20) {
-                        ForEach(split.right.indices, id: \.self) { c in
-                            VStack(spacing: 14) {
-                                // The demo's controls go under the first block, so the battery stays level with the left side.
-                                ForEach(split.right[c].prefix(1), id: \.self) { rowView($0, power: power, batteryHeight: 52) }
-                                if c == 0 { landscape?.top }
-                                ForEach(split.right[c].dropFirst(), id: \.self) { rowView($0, power: power, batteryHeight: 52) }
+            VStack(spacing: 10) {
+                ScrollView {
+                    VStack(spacing: 14) {
+                        landscape?.top
+                        HStack(alignment: .top, spacing: 20) {
+                            ForEach(right.indices, id: \.self) { c in
+                                VStack(spacing: 14) {
+                                    ForEach(right[c], id: \.self) { rowView($0, power: power, speedSize: 100, batteryHeight: 52) }
+                                }
+                                .frame(maxWidth: .infinity)
                             }
-                            .frame(maxWidth: .infinity)
                         }
+                        landscape?.bottom
                     }
-                    landscape?.bottom
+                    .padding(.bottom, batteryLast ? 0 : 16)
                 }
-                .padding(.bottom)
+                .scrollIndicators(.hidden)
+                if batteryLast { rowView(["battery"], power: power, batteryHeight: 52).padding(.bottom, 6) }
             }
-            .scrollIndicators(.hidden)
         }
-        .sheet(isPresented: $showSOCCheck) { socCheck }
+        .sheet(isPresented: $showSOCCheck) { MatchDashSheet() }
+    }
+
+    /// Rearranging in landscape: the two sides next to each other, as they'll appear.
+    private var landscapeEditor: some View {
+        let power = model.currentPowerKW
+        let hidden = hiddenBlocks, layout = land
+        return ScrollView {
+            VStack(spacing: 12) {
+                HStack(spacing: 16) {
+                    Label("Landscape layout. Drag blocks, or use the arrows.", systemImage: "hand.draw")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset") { withAnimation { landStored = ""; landHidden = LandscapeLayout.sameAsPortrait } }
+                        .font(.footnote)
+                    Button("Done") { withAnimation { editingLayout = false } }
+                        .buttonStyle(.borderedProminent)
+                }
+                HStack(alignment: .top, spacing: 20) {
+                    editorSide("Left: stays put", layout.left, hidden: hidden, power: power)
+                    editorSide(layout.right.last == "battery" ? "Right: scrolls, battery stays at the bottom" : "Right: scrolls",
+                               layout.right, hidden: hidden, power: power)
+                }
+            }
+            .padding(.bottom)
+        }
+    }
+
+    private func editorSide(_ title: String, _ items: [String], hidden: Set<String>, power: Double?) -> some View {
+        VStack(spacing: 10) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(items, id: \.self) { editableBlock($0, items: items, hidden: hidden.contains($0), power: power) }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func cockpit(_ rows: [[String]], power: Double?, speedSize: CGFloat) -> some View {
@@ -846,18 +942,11 @@ private struct RideDash: View {
                     VStack(spacing: 0) { rowView(row, power: power, speedSize: speedSize) }
                         .frame(maxHeight: .infinity)
                 } else {
-                    rowView(row, power: power)
+                    rowView(row, power: power, batteryHeight: 52)
                 }
             }
         }
         .padding(.bottom, 6)
-    }
-
-    private var socCheck: some View {
-        NavigationStack {
-            BatteryCheckView()
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSOCCheck = false } } }
-        }
     }
 
     private var speedPage: some View {
@@ -867,7 +956,7 @@ private struct RideDash: View {
         return VStack(spacing: 16) {
             if editingLayout {
                 HStack {
-                    Label("Drag blocks, or use the arrows", systemImage: "hand.draw")
+                    Label(landscape == nil ? "Portrait layout. Drag blocks, or use the arrows." : "Drag blocks, or use the arrows", systemImage: "hand.draw")
                         .font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                     Button("Done") { withAnimation { editingLayout = false } }
@@ -884,7 +973,7 @@ private struct RideDash: View {
                 ForEach(rows, id: \.self) { rowView($0, power: power) }
             }
         }
-        .sheet(isPresented: $showSOCCheck) { socCheck }
+        .sheet(isPresented: $showSOCCheck) { MatchDashSheet() }
     }
 
     @ViewBuilder
@@ -909,7 +998,7 @@ private struct RideDash: View {
             Label("Rearrange screen", systemImage: "rectangle.3.group")
         }
         if id == "battery" {
-            Button { showSOCCheck = true } label: { Label("Check battery % against the dash", systemImage: "battery.75percent") }
+            Button { showSOCCheck = true } label: { Label("Match battery % to the dash", systemImage: "battery.75percent") }
         }
         if id == "speed" {
             Picker("Speed from", selection: $speedSource) {
@@ -918,9 +1007,10 @@ private struct RideDash: View {
         }
         if id.hasPrefix("sig:") {
             widthPicker(id)
+            if sideways { Button { toggleHidden(id) } label: { Label("Hide in landscape", systemImage: "eye.slash") } }
             Button(role: .destructive) { unpin(id) } label: { Label("Remove from ride screen", systemImage: "pin.slash") }
         } else {
-            Button { toggleHidden(id) } label: { Label("Hide", systemImage: "eye.slash") }
+            Button { toggleHidden(id) } label: { Label(sideways ? "Hide in landscape" : "Hide", systemImage: "eye.slash") }
         }
     }
 
@@ -946,9 +1036,8 @@ private struct RideDash: View {
 
     private func toggleHidden(_ id: String) {
         withAnimation {
-            var h = Set(layoutHidden.split(separator: ",").map(String.init))
-            if h.contains(id) { h.remove(id) } else { h.insert(id) }
-            layoutHidden = h.sorted().joined(separator: ",")
+            let h = hiddenBlocks.symmetricDifference([id]).sorted().joined(separator: ",")
+            if sideways { landHidden = h } else { layoutHidden = h }
         }
     }
 
@@ -977,15 +1066,20 @@ private struct RideDash: View {
                     .disabled(i == 0).accessibilityLabel("Move up")
                 Button { move(id, by: 1, items: items) } label: { Image(systemName: "arrow.down") }
                     .disabled(i == items.count - 1).accessibilityLabel("Move down")
-                Button {
-                    if isSignal { unpin(id) } else { toggleHidden(id) }
-                } label: {
-                    Image(systemName: isSignal ? "xmark.circle" : hidden ? "eye.slash" : "eye")
+                if sideways {
+                    let onLeft = land.left.contains(id)
+                    Button { changeLand { $0.switchSide(id) } } label: { Image(systemName: onLeft ? "arrow.right" : "arrow.left") }
+                        .accessibilityLabel(onLeft ? "Move to the right side" : "Move to the left side")
                 }
-                .accessibilityLabel(isSignal ? "Remove from ride screen" : hidden ? "Show" : "Hide")
+                Button {
+                    if isSignal && !sideways { unpin(id) } else { toggleHidden(id) }
+                } label: {
+                    Image(systemName: isSignal && !sideways ? "xmark.circle" : hidden ? "eye.slash" : "eye")
+                }
+                .accessibilityLabel(isSignal && !sideways ? "Remove from ride screen" : hidden ? "Show" : "Hide")
             }
             .buttonStyle(.borderless)
-            section(id, power: power)
+            section(id, power: power, speedSize: sideways ? 70 : 150, batteryHeight: sideways ? 52 : 80)
                 .frame(minHeight: 24)
                 .allowsHitTesting(false)
                 .opacity(hidden ? 0.25 : 0.8)
@@ -995,6 +1089,10 @@ private struct RideDash: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.green.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
         .draggable(id) { Text(blockName(id)).padding(8).background(.thinMaterial, in: Capsule()) }
         .dropDestination(for: String.self) { dropped, _ in
+            if sideways, let from = dropped.first, from != id {
+                changeLand { $0.drop(from, onto: id) }
+                return true
+            }
             guard let from = dropped.first, from != id, items.contains(from) else { return false }
             let fromIndex = items.firstIndex(of: from) ?? 0
             let toIndex = items.firstIndex(of: id) ?? 0
@@ -1009,6 +1107,7 @@ private struct RideDash: View {
     }
 
     private func move(_ id: String, by delta: Int, items: [String]) {
+        if sideways { changeLand { $0.move(id, by: delta) }; return }
         var list = items
         guard let i = list.firstIndex(of: id) else { return }
         let j = min(max(i + delta, 0), list.count - 1)
@@ -1115,7 +1214,7 @@ private struct RideDash: View {
             }
         case "range": RangeRow()
         case "rangeAtSpeeds": RangeAtSpeeds()
-        case "battery": BatteryBar(soc: signals.value(for: .soc), height: batteryHeight)
+        case "battery": BatteryBlock(height: batteryHeight)
         case "cells": CellPanel()
         case let sig where sig.hasPrefix("sig:"):
             if let u = UUID(uuidString: String(sig.dropFirst(4))), let def = signals.signals.first(where: { $0.id == u }) {
@@ -1663,7 +1762,7 @@ private struct ChargeDash: View {
         }()
         let power = powerSource == "charger" ? charger : powerSource == "wall" ? wall : battery
         VStack(spacing: 22) {
-            BatteryBar(soc: signals.value(for: .soc))
+            BatteryBlock()
             VStack(spacing: 10) {
                 HStack {
                     Image(systemName: s.session == .none || s.session == .unknown ? "powerplug" : "bolt.fill")
@@ -2364,38 +2463,6 @@ enum RideLayout {
     static func visiblePages(order: String, trip: Bool, counters: Bool, tilt: Bool) -> [String] {
         let on = ["trip": trip, "counters": counters, "tilt": tilt]
         return ["speed"] + ordered(order, all: pages).filter { on[$0] ?? false }
-    }
-
-    /// Landscape: the riding blocks (modes, indicators, speed, power) and any pinned signals above the speed
-    /// go on the left. The rest fill `count` − 1 columns on the right, battery first, then in the rider's
-    /// order, split at roughly equal (estimated) heights.
-    static func landscape(_ rows: [[String]], count: Int) -> (left: [[String]], right: [[[String]]]) {
-        let riding: Set<String> = ["modes", "indicators", "speed", "power", "powerBar"]
-        let speed = rows.firstIndex(of: ["speed"]) ?? 0
-        var left: [[String]] = [], rest: [[String]] = []
-        for (i, r) in rows.enumerated() {
-            if riding.contains(r[0]) || (i < speed && r[0].hasPrefix("sig:")) { left.append(r) } else { rest.append(r) }
-        }
-        if let b = rest.firstIndex(of: ["battery"]) { rest.insert(rest.remove(at: b), at: 0) }
-
-        func weight(_ row: [String]) -> Double {
-            switch row[0] {
-            case "cells", "spreadLog": 3
-            default: 1
-            }
-        }
-        let n = max(1, min(count - 1, rest.count))
-        let share = rest.map(weight).reduce(0, +) / Double(n)
-        var right: [[[String]]] = [[]]
-        var height = 0.0
-        for (i, r) in rest.enumerated() {
-            let w = weight(r), open = n - right.count   // columns still to start
-            if !right[right.count - 1].isEmpty, open > 0, height + w / 2 > share || rest.count - i <= open {
-                right.append([]); height = 0
-            }
-            right[right.count - 1].append(r); height += w
-        }
-        return (left, right)
     }
 
     /// Groups the visible blocks into rows: each built-in block alone, runs of pinned signals

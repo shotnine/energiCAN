@@ -28,6 +28,70 @@ struct BatterySizeView: View {
     @AppStorage(ChargePlanner.chargeEnergyKey) private var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage(ChargeController.bikeEtaWhKey) private var bikeEtaWh = ChargeController.defaultBikeEtaWh
 
+    @AppStorage("bike.model") private var bikeModel = ""
+    @AppStorage("bike.year") private var bikeYear = 0
+    @State private var vinText = ""
+    @State private var found: BikeVIN?
+    @State private var vinProblem: String?
+    @State private var confirmPack: BatteryPack?
+
+    private func use(_ pack: BatteryPack) {
+        capacity = pack.kWh
+        chargeKWh = pack.chargeKWh
+        bikeEtaWh = pack.bikeEtaWh
+    }
+
+    /// Only the model and year are kept; the VIN itself is cleared once it's been understood.
+    private func decode() {
+        do {
+            let v = try BikeVIN(vinText)
+            found = v; vinProblem = nil; vinText = ""
+            bikeModel = v.model ?? ""; bikeYear = v.year ?? 0
+        } catch {
+            found = nil
+            vinProblem = (error as? BikeVIN.Problem)?.text
+        }
+    }
+
+    private var vinSection: some View {
+        Section {
+            HStack {
+                TextField("VIN (17 characters)", text: $vinText)
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .font(.body.monospaced())
+                    .submitLabel(.done).onSubmit(decode)
+                Button("Check", action: decode).disabled(vinText.isEmpty).buttonStyle(.borderless)
+            }
+            if let vinProblem { Text(vinProblem).font(.footnote).foregroundStyle(.orange) }
+            if !bikeModel.isEmpty {
+                LabeledContent("Your bike", value: bikeModel + (bikeYear > 0 ? " · " + String(bikeYear) : ""))
+            }
+            if let found {
+                if let pack = BatteryPack.all.first(where: { $0.kWh == found.kWh }) {
+                    if abs(pack.kWh - capacity) < 0.05 {
+                        Text("Battery size already matches this bike.").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Button(String(format: "Use %.1f kWh", pack.kWh)) { confirmPack = pack }
+                            .confirmationDialog("Change the battery size?", isPresented: Binding(get: { confirmPack != nil }, set: { if !$0 { confirmPack = nil } }),
+                                                titleVisibility: .visible, presenting: confirmPack) { pack in
+                                Button(String(format: "Use %.1f kWh", pack.kWh)) { use(pack) }
+                            } message: { _ in
+                                Text("This also replaces the charging figures, including any you matched to the dash.")
+                            }
+                    }
+                } else {
+                    Text(found.model == nil ? "This is an Energica, but the app doesn't know the model. Pick the size below."
+                         : "The app doesn't have a confirmed battery size for this model. Pick it below.")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+            }
+        } header: {
+            Text("Find it from your VIN")
+        } footer: {
+            Text("The VIN is on the frame and in your registration papers. It stays on this phone: the app keeps only the model and year.")
+        }
+    }
+
     private var bikeEstimate: Double? {
         guard let e = signals.value(for: .residualEnergy), e > 0,
               let soc = signals.rawValue(for: .soc), soc >= 10 else { return nil }
@@ -40,13 +104,10 @@ struct BatterySizeView: View {
 
     var body: some View {
         Form {
+            vinSection
             Section {
                 ForEach(BatteryPack.all) { pack in
-                    Button {
-                        capacity = pack.kWh
-                        chargeKWh = pack.chargeKWh
-                        bikeEtaWh = pack.bikeEtaWh
-                    } label: {
+                    Button { use(pack) } label: {
                         HStack {
                             Text(pack.name).foregroundStyle(Color.primary)
                             Spacer()
@@ -56,7 +117,7 @@ struct BatterySizeView: View {
                     }
                 }
             } header: {
-                Text("Your bike")
+                Text("Pick your bike")
             } footer: {
                 Text("Picking a bike sets the capacity and the charging figures below, replacing any you changed or matched to the dash. The charging figures were measured on the 21.5 kWh pack and are scaled for the others.")
             }
@@ -79,9 +140,9 @@ struct BatterySizeView: View {
             }
 
             Section {
-                NavigationLink("Match the battery % to the dash") { BatteryCheckView() }
+                NavigationLink("Match the battery % to the dash") { MatchDashView() }
             } footer: {
-                Text("Battery size doesn't change the battery %: the bike sends that itself. If it differs from the dash, set an offset here.")
+                Text("Battery size doesn't change the battery %: the bike sends that itself. If it differs from the dash, match it here.")
             }
         }
         .navigationTitle("Battery size")

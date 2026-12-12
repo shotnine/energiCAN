@@ -14,7 +14,7 @@ android {
         applicationId = "io.github.shotnine.energican"
         minSdk = 29
         targetSdk = 36
-        versionCode = 51
+        versionCode = 54
         versionName = "1.0.24"
     }
 

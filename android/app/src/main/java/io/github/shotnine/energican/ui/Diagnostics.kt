@@ -1,5 +1,6 @@
 package io.github.shotnine.energican.ui
 
+import io.github.shotnine.energican.model.Diagnostics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,6 +52,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun DiagnosticsScreen(model: AppModel, nav: Nav, onBack: (() -> Unit)? = null) {
     if (nav.top == "terminal") { TerminalScreen(model) { nav.pop() }; return }
+    if (nav.top == "faultcodes") { FaultCodesScreen { nav.pop() }; return }
     val diag = model.diagnostics
     val ready = model.transport.isReady
     val scope = rememberCoroutineScope()
@@ -68,7 +70,7 @@ fun DiagnosticsScreen(model: AppModel, nav: Nav, onBack: (() -> Unit)? = null) {
                     }
                 }
             }
-            Group("Fault codes (experimental)", "Read-only. The bike's diagnostic addresses aren't public, so try the standard 7DF first, then experiment with the request header and extended address (ATCEA). Codes are shown raw; look up their meaning in Energica service information.") {
+            Group("Fault codes (experimental)", "Read-only. Stored codes are history: a healthy bike can list dozens, so a code here doesn't mean something is wrong now. Read OBD-II codes uses header 7DF and no extended address. UDS codes are shown raw.") {
                 HexField("Request header", diag.requestHeader.value, Modifier.padding(horizontal = 12.dp)) { diag.requestHeader.value = it }
                 HexField("Extended address (optional)", diag.extendedAddress.value, Modifier.padding(horizontal = 12.dp)) { diag.extendedAddress.value = it }
                 Row(Modifier.fillMaxWidth().padding(12.dp)) {
@@ -79,11 +81,13 @@ fun DiagnosticsScreen(model: AppModel, nav: Nav, onBack: (() -> Unit)? = null) {
                 if (diag.running) CircularProgressIndicator(Modifier.padding(16.dp))
                 diag.message?.let { Footnote(it, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                 diag.dtcs.forEach { d ->
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    if (d.source == Diagnostics.OBD) FaultCodeRow(d.code)
+                    else Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                         Text(d.code, fontFamily = Mono, fontWeight = FontWeight.Bold)
                         Footnote("${d.status} · ${d.source}")
                     }
                 }
+                ValueRow("Look up a fault code", "›") { nav.push("faultcodes") }
             }
             Group("Terminal") { ValueRow("ELM327 terminal", "›") { nav.push("terminal") } }
         }

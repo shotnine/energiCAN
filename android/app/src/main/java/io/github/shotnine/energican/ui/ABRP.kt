@@ -85,10 +85,10 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
                 LockedSecret("ABRP API key", apiKey) { apiKey = it }
                 ActionRow("Get a free API key") { uri.openUri(ABRPUploader.KEYS_URL) }
             }
-            Group(footer = "Location uses the phone's GPS while the app is connected. The ABRP app adds its own location when it's open, so you can leave this off. Send demo data too sends a running demo's made-up numbers to ABRP as if they came from the bike: they replace its real charge level there until the bike sends again. Use it only to try ABRP out. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. SOC with offset sends the state of charge with the Battery % offset from Settings (closer to the dash) instead of the battery's own value; energy left follows it.") {
+            Group(footer = "Location uses the phone's GPS while the app is connected. The ABRP app adds its own location when it's open, so you can leave this off. Send demo data too sends a running demo's made-up numbers to ABRP as if they came from the bike: they replace its real charge level there until the bike sends again. Use it only to try ABRP out. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. Send corrected battery % applies the correction you set to match the dash, instead of the battery's own value; energy left follows it.") {
                 SwitchRow("Include phone location", sendGPS) { sendGPS = it }
                 SwitchRow("Send demo data too", sendDemo) { sendDemo = it }
-                SwitchRow("Send SOC with offset (%+d %%)".format(socOffset), adjustedSoc) { adjustedSoc = it }
+                SwitchRow("Send corrected battery %% (%+d %%)".format(socOffset), adjustedSoc) { adjustedSoc = it }
                 OutlinedTextField(carModel, { carModel = it.trim() }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     label = { Text("ABRP car model code (optional)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))

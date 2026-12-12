@@ -68,9 +68,9 @@ fun BatteryCheckScreen(model: AppModel, onBack: () -> Unit) {
     fun store(l: List<SocCheck>) { checks = l; SocCheckLog.save(l) }
 
     Column(Modifier.fillMaxSize()) {
-        Bar("Battery %", onBack)
+        Bar("Compare readings", onBack)
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Group("Now", "The battery sends whole percents in frame 0x200. The app adds the offset below to every state of charge it shows and uses: battery bar, alerts, charge estimates and ride stats. ABRP gets it only if Send SOC with offset is on in ABRP settings.") {
+            Group("Now", "The battery sends whole percents in frame 0x200. The app adds the correction below to every state of charge it shows and uses: battery bar, alerts, charge estimates and ride stats. ABRP gets it only if Send corrected battery % is on in ABRP settings.") {
                 ValueRow("From the battery (BMS)", raw?.let { "$it %" } ?: "–")
                 ValueRow("App shows", raw?.let { "${SignalStore.adjustedSoc(it.toDouble()).toInt()} %" } ?: "–")
                 if (raw == null) Footnote("No state of charge yet. Connect the dongle and go live (or start a demo), then come back.",
@@ -84,10 +84,10 @@ fun BatteryCheckScreen(model: AppModel, onBack: () -> Unit) {
                 ActionRow("Save this reading", enabled = raw != null) {
                     if (raw != null) store(listOf(SocCheck(System.currentTimeMillis(), raw, dash)) + checks)
                 }
-                if (raw != null && dash - raw != offset) ActionRow("Set offset to ${signed(dash - raw)}") { offset = dash - raw }
+                if (raw != null && dash - raw != offset) ActionRow("Set correction to ${signed(dash - raw)}") { offset = dash - raw }
             }
             Group(footer = "Negative lowers the app's percentage. 0 shows exactly what the battery sends.") {
-                StepperRow("SOC offset", signed(offset), { offset = maxOf(-10, offset - 1) }, { offset = minOf(10, offset + 1) })
+                StepperRow("Correction", signed(offset), { offset = maxOf(-10, offset - 1) }, { offset = minOf(10, offset + 1) })
             }
             if (checks.isNotEmpty()) {
                 Group("Saved readings") {
@@ -105,10 +105,10 @@ fun BatteryCheckScreen(model: AppModel, onBack: () -> Unit) {
                     val gaps = checks.map { it.gap }
                     val avg = (gaps.sum().toDouble() / gaps.size).roundToInt()
                     ValueRow("Gap", if (gaps.min() == gaps.max()) signed(avg) else "${signed(gaps.min())} to ${signed(gaps.max())}, avg ${signed(avg)}")
-                    if (avg != offset) ActionRow("Use average gap as offset (${signed(avg)})") { offset = avg }
+                    if (avg != offset) ActionRow("Use average gap as correction (${signed(avg)})") { offset = avg }
                     val socs = checks.map { it.bms }
                     if (checks.size >= 3 && socs.max() - socs.min() >= 30 && gaps.max() - gaps.min() >= 2)
-                        Footnote("The gap changes with charge level, so the dash is probably rescaling rather than subtracting a fixed amount. A single offset will match it only around one level.",
+                        Footnote("The gap changes with charge level, so the dash is probably rescaling rather than subtracting a fixed amount. A single correction will match it only around one level.",
                             color = Color(0xFFFFA94D), modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     ActionRow("Clear readings", color = Color(0xFFFF6B6B)) { store(emptyList()) }
                 }

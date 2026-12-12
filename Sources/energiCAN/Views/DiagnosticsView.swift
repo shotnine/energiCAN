@@ -60,15 +60,20 @@ struct DiagnosticsView: View {
                         Text(m).font(.footnote).foregroundStyle(.secondary)
                     }
                     ForEach(diag.dtcs) { d in
-                        VStack(alignment: .leading) {
-                            Text(d.code).font(.body.monospaced().bold())
-                            Text("\(d.status) · \(d.source)").font(.caption).foregroundStyle(.secondary)
+                        if d.source == "OBD 03" {
+                            FaultCodeRow(code: d.code)
+                        } else {
+                            VStack(alignment: .leading) {
+                                Text(d.code).font(.body.monospaced().bold())
+                                Text("\(d.status) · \(d.source)").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    NavigationLink { FaultCodesView() } label: { Label("Look up a fault code", systemImage: "magnifyingglass") }
                 } header: {
                     Text("Fault codes (experimental)")
                 } footer: {
-                    Text("Read-only. The bike's diagnostic addresses aren't public, so try the standard 7DF first, then experiment with the request header and extended address (ATCEA). Codes are shown raw; look up their meaning in Energica service information.")
+                    Text("Read-only. Stored codes are history: a healthy bike can list dozens, so a code here doesn't mean something is wrong now. Read OBD-II codes uses header 7DF and no extended address. UDS codes are shown raw.")
                 }
 
                 Section("Terminal") {
