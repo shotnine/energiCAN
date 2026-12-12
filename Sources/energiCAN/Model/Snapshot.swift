@@ -87,6 +87,7 @@ extension AppModel {
             ("DC target (0x615)", s.dcTargetA.map(String.init) ?? "", "A"),
             ("DC station (0x620)", s.dcStationA.map(String.init) ?? "", "A"),
             ("SOC limit (0x121)", s.socLimitPct.map(String.init) ?? "", "%"),
+            ("Battery capacity setting", f(BatteryPack.capacityKWh, 1), "kWh"),
             ("Charge energy setting", f(ChargePlanner.chargeKWh, 1), "kWh"),
             ("Mains current (0x305 b1)", f(s.mainsA, 1), "A"),
             ("Wall power (mains V x A)", f(s.mainsA.flatMap { a in signals.value(for: .mainsVoltage).map { $0 * a / 1000 } }), "kW"),

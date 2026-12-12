@@ -111,11 +111,11 @@ struct RootView: View {
     private var tabs: some View {
         let shown = AppTab.shown(tabsShown)
         return TabView(selection: $selection) {
-            DashboardView(fixedMode: shown.contains(.charge) ? .ride : nil)
+            DashboardView(fixedMode: shown.contains(.charge) ? .ride : nil, tab: $selection)
                 .tabItem { Label("Dash", systemImage: "gauge.with.dots.needle.67percent") }
                 .tag(AppTab.dash)
             if shown.contains(.charge) {
-                DashboardView(fixedMode: .charge)
+                DashboardView(fixedMode: .charge, tab: $selection)
                     .tabItem { Label("Charge", systemImage: "bolt.batteryblock") }
                     .tag(AppTab.charge)
             }

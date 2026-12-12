@@ -85,6 +85,7 @@ struct SettingsView: View {
     @AppStorage(ScreenOrientation.key) private var orientation = "portrait"
     @AppStorage("landscape.columns") private var landscapeColumns = 2
     @AppStorage(SignalStore.socOffsetKey) private var socOffset = 0
+    @AppStorage(BatteryPack.key) private var capacityKWh = BatteryPack.defaultKWh
     @AppStorage("autoChargeView") private var autoChargeView = true
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
     @AppStorage("dash.compactHeader") private var compactHeader = false
@@ -229,15 +230,20 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink {
+                        BatterySizeView()
+                    } label: {
+                        LabeledContent("Battery size", value: String(format: "%.1f kWh", capacityKWh))
+                    }
+                    NavigationLink {
                         BatteryCheckView()
                     } label: {
                         LabeledContent("Check against the dash", value: socOffset == 0 ? "No offset" : (socOffset > 0 ? "+\(socOffset) %" : "\(socOffset) %"))
                     }
                     Stepper("SOC offset: \(socOffset > 0 ? "+" : "")\(socOffset) %", value: $socOffset, in: -10...10)
                 } header: {
-                    Text("Battery %")
+                    Text("Battery")
                 } footer: {
-                    Text("The app shows the battery's own state of charge, which can read 1–2 % above the dash. The offset is added to every percentage the app shows and uses; ABRP gets the battery's own value unless you turn on Send SOC with offset there. Check against the dash compares the two side by side and can set the offset for you; you can also hold the battery bar on the ride screen.")
+                    Text("Pick your bike under Battery size (Experia 22.5 kWh, + models 21.5 kWh); it's used for charge times, ABRP and range, not for the battery %. The app shows the battery's own state of charge, which can read 1–2 % above the dash. The offset is added to every percentage the app shows and uses; ABRP gets the battery's own value unless you turn on Send SOC with offset there. Check against the dash compares the two side by side and can set the offset for you; you can also hold the battery bar on the ride screen.")
                 }
                 Section {
                     Picker("Orientation", selection: $orientation) {
@@ -256,7 +262,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Screen")
                 } footer: {
-                    Text("In landscape the ride screen is split into columns (2 by default): speed and the blocks above it in the first, the rest spread over the others. Turn with phone follows the phone (portrait lock in Control Centre still applies).")
+                    Text("In landscape the Dash and Charge screens swap the title and tab bars for one slim bar; its menu at the top left has the other tabs. The ride screen is split into columns (2 by default): ride mode, speed and power stay put on the left, and the battery and everything else scroll on the right. Turn with phone follows the phone (portrait lock in Control Centre still applies).")
                 }
                 Section("Units") {
                     Picker("Distance and speed", selection: $useMiles) {

@@ -145,7 +145,7 @@ final class ABRPUploader: ObservableObject {
         if let temp = fresh(.batteryTemp) { t["batt_temp"] = round1(temp) }
         if let odo = fresh(.odometer) { t["odometer"] = round1(odo) }
         if let range = fresh(.range) { t["est_battery_range"] = round1(range) }
-        let capacity = UserDefaults.standard.object(forKey: "planner.capacity") as? Double ?? 21.5
+        let capacity = BatteryPack.capacityKWh
         t["capacity"] = capacity
         if let e = fresh(.residualEnergy), e > 0 {
             t["soe"] = round2(e)

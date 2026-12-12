@@ -312,7 +312,7 @@ final class ChargeController: ObservableObject {
     /// (5.2/8.4/13.7 A: 320/198/122 min vs the dash's 320/200/123) and one DC reading (~165 Wh/%).
     /// It runs long above ~85 % SOC, where the dash shortens. "Match the dash" refits Wh per %.
     static let bikeEtaWhKey = "charge.bikeEtaWhPerPct"
-    static let defaultBikeEtaWh = 163.0
+    nonisolated static let defaultBikeEtaWh = 163.0
 
     struct BikeEtaInputs { var powerKW: Double; var whPerPct: Double; var target: Int; var dc: Bool }
 

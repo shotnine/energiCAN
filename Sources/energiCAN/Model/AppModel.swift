@@ -450,7 +450,7 @@ final class AppModel: ObservableObject {
     var remainingKWh: Double? {
         if let e = signals.value(for: .residualEnergy), e > 0 { return e }
         guard let soc = signals.value(for: .soc) else { return nil }
-        let cap = UserDefaults.standard.object(forKey: "planner.capacity") as? Double ?? 21.5
+        let cap = BatteryPack.capacityKWh
         return cap * soc / 100
     }
 

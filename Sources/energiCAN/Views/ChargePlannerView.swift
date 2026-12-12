@@ -6,7 +6,6 @@ private struct PlannerSettings {
     @AppStorage("planner.final") var finalPct = 100
     @AppStorage("planner.balance") var addBalanceHour = true
     @AppStorage("planner.slowDown") var slowDown = true
-    @AppStorage("planner.capacity") var capacityKWh = 21.5
     @AppStorage(ChargePlanner.chargeEnergyKey) var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage("planner.mains") var mainsVolts = 230.0
     @AppStorage("planner.mode") var modeRaw = ChargePlanner.Mode.ac.rawValue
@@ -87,7 +86,7 @@ struct ChargePlannerView: View {
     @AppStorage("planner.final") private var finalPct = 100
     @AppStorage("planner.balance") private var addBalanceHour = true
     @AppStorage("planner.slowDown") private var slowDown = true
-    @AppStorage("planner.capacity") private var capacityKWh = 21.5
+    @AppStorage(BatteryPack.key) private var capacityKWh = BatteryPack.defaultKWh
     @AppStorage(ChargePlanner.chargeEnergyKey) private var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage("planner.mains") private var mainsVolts = 230.0
     @AppStorage("planner.mode") private var modeRaw = ChargePlanner.Mode.ac.rawValue
@@ -140,13 +139,10 @@ struct ChargePlannerView: View {
                         Text("DC").tag(ChargePlanner.Mode.dc.rawValue)
                     }
                 }
-                Stepper(value: $capacityKWh, in: 5...40, step: 0.5) {
-                    LabeledContent("Battery capacity", value: String(format: "%.1f kWh", capacityKWh))
-                }
-                if let est = bikeCapacityEstimate, abs(est - capacityKWh) >= 0.1 {
-                    Button(String(format: "Use the bike's estimate (%.1f kWh)", est)) {
-                        capacityKWh = (est * 2).rounded() / 2
-                    }
+                NavigationLink {
+                    BatterySizeView()
+                } label: {
+                    LabeledContent("Battery size", value: String(format: "%.1f kWh", capacityKWh))
                 }
                 Stepper(value: $chargeKWh, in: 5...40, step: 0.1) {
                     LabeledContent("Charge energy (0–100 %)", value: String(format: "%.1f kWh", chargeKWh))
@@ -163,7 +159,7 @@ struct ChargePlannerView: View {
             } header: {
                 Text("Battery and supply")
             } footer: {
-                Text("Battery capacity is used for range. Charge energy is what a full 0–100 % charge puts into the pack, about 19.9 kWh measured on real charges; it sets the charge time here and on the Charge screen. AC current is measured at the wall (about 90 % reaches the pack); DC current is measured at the pack. Real charging slows a little near 100 %, so leave some margin.")
+                Text("Pick your bike under Battery size. Charge energy is what a full 0–100 % charge puts into the pack, about 19.9 kWh measured on a 21.5 kWh bike; it sets the charge time here and on the Charge screen. AC current is measured at the wall (about 90 % reaches the pack); DC current is measured at the pack. Real charging slows a little near 100 %, so leave some margin.")
             }
 
             if let input, let r = result {
@@ -228,11 +224,6 @@ struct ChargePlannerView: View {
     }
 
     // MARK: - Helpers
-
-    private var bikeCapacityEstimate: Double? {
-        guard let e = signals.value(for: .residualEnergy), let soc = signals.value(for: .soc), soc >= 10 else { return nil }
-        return e / (soc / 100)
-    }
 
     private func canApply(_ input: ChargePlanner.Input) -> Bool {
         let linkUp = transport.isReady || charging.demoMode
