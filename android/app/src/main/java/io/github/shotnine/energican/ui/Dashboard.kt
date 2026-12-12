@@ -94,6 +94,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.filled.Navigation
+import io.github.shotnine.energican.model.ABRPUploader
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -177,9 +179,27 @@ fun DashboardScreen(model: AppModel, nav: Nav, fixedCharge: Boolean? = null) {
         delay((hideSeconds.coerceAtLeast(2.0) * 1000).toLong())
         hidden = true
     }
+    val abrpEnabled by Prefs.bool("abrp.enabled", false)
+    val abrpToken by Prefs.string("abrp.token", "")
+    val abrpKey by Prefs.string("abrp.apiKey", "")
+    val abrpButton by Prefs.bool("abrp.button", true)
+    val abrpSendDemo by Prefs.bool("abrp.sendDemo", false)
+    // Shown once ABRP live data is set up (on, with a token and a key); in a demo only if demo data is sent too.
+    val showABRP = abrpButton && abrpEnabled && abrpToken.isNotBlank()
+        && abrpKey.trim().ifEmpty { ABRPUploader.BUILT_IN_API_KEY }.isNotEmpty() && (model.demo == null || abrpSendDemo)
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(Modifier.fillMaxSize()) {
-        Bar(if (mode == DashMode.RIDE) "Ride" else "Charge", leading = if (hidden) {
-            { IconButton({ hidden = false; reveals++ }) { Icon(Icons.Default.ExpandMore, "Show the top controls") } }
+        Bar(if (mode == DashMode.RIDE) "Ride" else "Charge", leading = if (hidden || showABRP) {
+            {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hidden) IconButton({ hidden = false; reveals++ }) { Icon(Icons.Default.ExpandMore, "Show the top controls") }
+                    if (showABRP) TextButton({ ABRPUploader.openApp(context) }) {
+                        Icon(Icons.Default.Navigation, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("ABRP")
+                    }
+                }
+            }
         } else null) { ConnectionButton(model) }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (model.signals.signals.isEmpty()) {

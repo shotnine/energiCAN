@@ -50,7 +50,7 @@ object Notifier {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = app.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(ALERTS, "Alerts and reminders", NotificationManager.IMPORTANCE_HIGH))
-            nm.createNotificationChannel(NotificationChannel(LIVE, "Range while riding", NotificationManager.IMPORTANCE_LOW).apply {
+            nm.createNotificationChannel(NotificationChannel(LIVE, "Connection and range", NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
             })
         }
@@ -83,22 +83,36 @@ object Notifier {
     /** The ongoing "range" notification (Android's take on the iPhone Live Activity). */
     /** `progress` = (value, max) draws a bar under the text, for the charge view. */
     fun live(text: String, sub: String, progress: Pair<Int, Int>? = null) {
+        lastLive = Triple(text, sub, progress)
         if (!allowed) return
-        val n = NotificationCompat.Builder(app, LIVE)
+        app.getSystemService(NotificationManager::class.java).notify(LIVE_ID, liveNotification(text, sub, progress))
+    }
+
+    /** The range notification's content, or (by default) the connection service's own. */
+    fun liveNotification(text: String = "Connected to the bike", sub: String = "energiCAN keeps the link and ABRP live data going in the background",
+                         progress: Pair<Int, Int>? = null): android.app.Notification =
+        NotificationCompat.Builder(app, LIVE)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(text).setContentText(sub)
             .apply { progress?.let { (v, max) -> setProgress(max, v.coerceIn(0, max), false) } }
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(openApp()).build()
-        app.getSystemService(NotificationManager::class.java).notify(LIVE_ID, n)
-    }
+
+    private var lastLive: Triple<String, String, Pair<Int, Int>?>? = null
+
+    /** Puts the range notification back after the service has drawn its own. */
+    fun redrawLive() { lastLive?.let { (t, s, p) -> live(t, s, p) } }
 
     fun endLive() {
-        if (::app.isInitialized) app.getSystemService(NotificationManager::class.java).cancel(LIVE_ID)
+        lastLive = null
+        if (!::app.isInitialized) return
+        val nm = app.getSystemService(NotificationManager::class.java)
+        // While the connection service runs, its notification can't go: show its own text instead.
+        if (LinkService.running) { if (allowed) nm.notify(LIVE_ID, liveNotification()) } else nm.cancel(LIVE_ID)
     }
 
-    private const val LIVE_ID = 4242
+    const val LIVE_ID = 4242
 }
 
 /** Keeps the ongoing range notification in step: on change, at most every 5 s, gone 3 min after data stops. */

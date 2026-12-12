@@ -29,7 +29,7 @@ struct RideView: View {
                         .listRowBackground(Color.clear)
                     }
                 } footer: {
-                    Text("Distance and speed come from GPS. Energy and battery use need power (or voltage and current) and charge level mapped as signals, with the dashboard live. Keep the app open on your phone mount.")
+                    Text("Distance and speed come from GPS. Energy and battery use need power (or voltage and current) and charge level mapped as signals, with the dashboard live. GPS keeps recording with another app on screen (iOS shows the blue location pill).")
                 }
 
                 if !rides.history.isEmpty {

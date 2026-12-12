@@ -82,6 +82,17 @@ class ABRPUploader(private val model: AppModel) {
             return t
         }
 
+        /** ABRP's Android app. */
+        const val ABRP_PACKAGE = "com.iternio.abrpapp"
+
+        /** Opens the ABRP app, or ABRP's website when it isn't installed. */
+        fun openApp(context: android.content.Context) {
+            val launch = context.packageManager.getLaunchIntentForPackage(ABRP_PACKAGE)
+                ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://abetterrouteplanner.com/"))
+            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(launch) }
+        }
+
         fun formBody(fields: Map<String, String>) =
             fields.toSortedMap().entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8").replace("+", "%20")}" }
     }
@@ -100,10 +111,38 @@ class ABRPUploader(private val model: AppModel) {
     val sendLocation get() = Prefs.bool("abrp.gps", true).value
     val carModel get() = Prefs.string("abrp.carModel", "").value.trim()
     val configured get() = enabled && token.isNotEmpty() && apiKey.isNotEmpty()
+    /** "Send demo data too": off by default, so a demo never overwrites the bike's real charge in ABRP. */
+    val sendDemo get() = Prefs.bool("abrp.sendDemo", false).value
+    /** This data may go to ABRP: always from the bike, from a demo only if allowed. */
+    val allowed get() = model.demo == null || sendDemo
+    val openOnConnect get() = Prefs.bool("abrp.openOnConnect", false).value
 
-    /** From the refresh timer: at most every 5 s, only from a real bike. */
+    private var autoOpenDone = false
+    private var liveSince: Double? = null
+    private var sentAtLive = 0
+
+    /** From the refresh: opens ABRP once per connection, after the stream has gone live and the
+     *  first point has been sent (or 10 s have passed), with energiCAN on screen. Not while the
+     *  bike is plugged in, when you're more likely checking the charge. */
+    fun autoOpenIfDue() {
+        val live = model.dashboardStreaming && model.demo == null
+        if (!live) {
+            if (!model.transport.isReady) autoOpenDone = false
+            liveSince = null
+            return
+        }
+        val now = nowSec()
+        if (liveSince == null) { liveSince = now; sentAtLive = sentCount }
+        if (!configured || !openOnConnect || autoOpenDone || model.inBackground) return
+        if (model.charging.state.session.charging) { autoOpenDone = true; return }
+        if (sentCount <= sentAtLive && now - (liveSince ?: now) <= 10) return
+        autoOpenDone = true
+        openApp(model.appContext)
+    }
+
+    /** From the refresh: at most every 5 s, from the bike (or a demo, if allowed). */
     fun tick() {
-        if (!configured || model.demo != null || inFlight) return
+        if (!configured || !allowed || inFlight) return
         val now = nowSec()
         if (now - lastAttempt < INTERVAL) return
         val tlm = telemetry(model, sendLocation, carModel) ?: return
@@ -116,9 +155,9 @@ class ABRPUploader(private val model: AppModel) {
         when {
             token.isEmpty() -> { lastError = "Add your ABRP token first."; return }
             apiKey.isEmpty() -> { lastError = "Add your ABRP API key first."; return }
-            model.demo != null -> { lastError = "Demo data isn't sent to ABRP."; return }
+            !allowed -> { lastError = "Demo data isn't sent to ABRP (see Send demo data too)."; return }
         }
-        val tlm = telemetry(model, sendLocation, carModel) ?: run { lastError = "No charge level from the bike yet."; return }
+        val tlm = telemetry(model, sendLocation, carModel) ?: run { lastError = "No charge level yet."; return }
         lastAttempt = nowSec()
         send(tlm)
     }

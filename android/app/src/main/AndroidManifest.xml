@@ -15,6 +15,15 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only for ABRP live data (Settings → Data), off unless the rider turns it on. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Keeps the dongle link (and a recorded ride's GPS) going while another app is on screen. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+
+    <!-- To open the ABRP app from the dashboard. -->
+    <queries>
+        <package android:name="com.iternio.abrpapp" />
+    </queries>
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
@@ -35,6 +44,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".model.LinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice|location" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

@@ -40,7 +40,8 @@ class FrameStore {
         }
     }
 
-    fun publish() {
+    /** `lists` false skips rebuilding the sorted list the screens show (in the background). */
+    fun publish(lists: Boolean = true) {
         val now = nowSec()
         val dt = maxOf(0.05, now - lastTick)
         for ((id, e) in table.entries.toList()) {
@@ -54,6 +55,7 @@ class FrameStore {
         totalAtLastTick = pendingTotal
         lastTick = now
         totalFrames = pendingTotal
+        if (!lists) return
         val sorted = table.values.sortedBy { it.id }
         if (sorted != entries) entries = sorted
     }

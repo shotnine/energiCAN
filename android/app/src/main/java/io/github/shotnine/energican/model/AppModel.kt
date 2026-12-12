@@ -96,7 +96,7 @@ class AppModel(context: Context) {
             if (auto && demo == null && signals.signals.isNotEmpty()) scope.launch { runCatching { startDashboardStream() } }
         }
         charging.restartStream = { runCatching { startDashboardStream() } }
-        scope.launch { while (isActive) { delay(200); tick() } }
+        scope.launch { while (isActive) { delay(200); tickIfDue(0.15) } }
     }
 
     val blinker: Blinker
@@ -113,7 +113,21 @@ class AppModel(context: Context) {
     /** Progress text while a snapshot is being made. */
     var snapshotStatus by mutableStateOf<String?>(null)
 
+    /** True while energiCAN isn't on screen; set by MainActivity's onStart / onStop. */
+    var inBackground = false
+    private var lastTickTime = 0.0
+
+    private fun tickIfDue(minGap: Double) {
+        val now = nowSec()
+        if (now - lastTickTime < minGap) return
+        lastTickTime = now
+        tick()
+    }
+
     private fun ingest(f: CanFrame) {
+        // With the screen off the CPU may sleep between Bluetooth packets and the timer can stall:
+        // in the background the data drives the refresh too (ABRP, alerts, notification).
+        if (inBackground) tickIfDue(0.2)
         snapshotFrames?.let { m -> m[f.id] = f to ((m[f.id]?.second ?: 0) + 1) }
         frames.ingest(f)
         signals.ingest(f)
@@ -197,7 +211,7 @@ class AppModel(context: Context) {
     }
 
     private fun tick() {
-        frames.publish()
+        frames.publish(lists = !inBackground)
         signals.publish()
         recorder.flush()
         charging.publish()
@@ -253,6 +267,8 @@ class AppModel(context: Context) {
         liveNote.update(this)
         rides.wantLocation(abrp.configured && abrp.sendLocation && demo == null && (dashboardStreaming || transport.isReady))
         abrp.tick()
+        abrp.autoOpenIfDue()
+        LinkService.sync(appContext, wanted = (transport.wantsLink && demo == null) || rides.active != null, location = rides.active != null, foreground = !inBackground)
         trip.tick(signals.value(SignalRole.ODOMETER), currentPowerKW, currentSpeedKmh, signals.value(SignalRole.SOC), charging.state.session.charging, 0.2)
         if (demo == null && nowSec() - lastTripSave > 15) saveTrip()
         recent.add(currentSpeedKmh, currentPowerKW)
@@ -435,6 +451,7 @@ class AppModel(context: Context) {
         stopDemo()
         if (dashboardStreaming || elm.isMonitoring) stopStreaming()
         transport.disconnect()
+        LinkService.sync(appContext, wanted = false, location = false, foreground = false)
         liveNote.end()
         Notifier.endLive()
         activity.finishAndRemoveTask()

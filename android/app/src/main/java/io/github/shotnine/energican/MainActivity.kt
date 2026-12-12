@@ -45,6 +45,16 @@ class MainActivity : ComponentActivity() {
 
     private fun isModelReady() = runCatching { Graph.model; true }.getOrDefault(false)
 
+    override fun onStart() {
+        super.onStart()
+        Graph.model.inBackground = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Graph.model.inBackground = true
+    }
+
     override fun onResume() {
         super.onResume()
         refreshPermissions()

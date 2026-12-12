@@ -53,6 +53,8 @@ class BleTransport(private val context: Context) {
     private var notifyChar: BluetoothGattCharacteristic? = null
     private var mtu = 23
     private var autoReconnect = false
+    /** True from a connect until the rider disconnects: the link is wanted, through reconnects. */
+    val wantsLink get() = autoReconnect
     private var scanning = false
 
     // GATT allows one operation at a time; queue writes until each completes.

@@ -45,7 +45,7 @@ fun RidesScreen(model: AppModel, nav: Nav, activity: MainActivity, onBack: (() -
     Column(Modifier.fillMaxSize()) {
         Bar("Rides", onBack) { ConnectionButton(model) }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Group(footer = "Distance and speed come from GPS. Energy and battery use need power (or voltage and current) and charge level mapped as signals, with the dashboard live. Keep the app open on your phone mount.") {
+            Group(footer = "Distance and speed come from GPS. Energy and battery use need power (or voltage and current) and charge level mapped as signals, with the dashboard live. GPS keeps recording with another app on screen, while the \"Connected to the bike\" notification shows.") {
                 val ride = rides.active
                 if (ride != null) {
                     model.tickCount
