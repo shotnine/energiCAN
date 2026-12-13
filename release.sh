@@ -22,7 +22,19 @@ PY
 git push -q
 gh release create "v$ver" "$ipa" "$nowidget" --title "energiCAN $ver" --notes-file "$notes"
 python3 altstore/update_source.py "$ver" "$build" "$nowidget" "$notes"
-git add altstore/source.json
+# Add the notes to CHANGELOG.md, above the newest entry.
+python3 -I - "$ver" "$notes" <<'PY'
+import datetime, sys
+ver, notes = sys.argv[1], open(sys.argv[2]).read().strip()
+text = open("CHANGELOG.md").read()
+head = f"## {ver} ("
+if head not in text:
+    i = text.find("\n## ")
+    entry = f"\n## {ver} ({datetime.date.today().isoformat()})\n\n{notes}\n"
+    text = text[:i] + entry + text[i:] if i >= 0 else text.rstrip() + "\n" + entry
+    open("CHANGELOG.md", "w").write(text)
+PY
+git add altstore/source.json CHANGELOG.md
 git commit -q -m "AltStore source: $ver"
 git push -q
 # Refresh the combined "shotnine" source (github.com/shotnine/altstore) right away.
