@@ -54,7 +54,9 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
     var showButton by Prefs.bool("abrp.button", true)
     var openOnConnect by Prefs.bool("abrp.openOnConnect", false)
     val context = androidx.compose.ui.platform.LocalContext.current
-    val socOffset by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0)
+    // Read so the toggle label refreshes when either correction changes.
+    Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0).value
+    Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_RESERVE_KEY, 0).value
     var preview by remember { mutableStateOf<String?>(null) }
     val uri = LocalUriHandler.current
     val abrp = model.abrp
@@ -88,7 +90,7 @@ fun ABRPScreen(model: AppModel, onBack: () -> Unit) {
             Group(footer = "Location uses the phone's GPS while the app is connected. The ABRP app adds its own location when it's open, so you can leave this off. Send demo data too sends a running demo's made-up numbers to ABRP as if they came from the bike: they replace its real charge level there until the bike sends again. Use it only to try ABRP out. The car model code is only needed if ABRP doesn't already know which bike the token belongs to. Send corrected battery % applies the correction you set to match the dash, instead of the battery's own value; energy left follows it.") {
                 SwitchRow("Include phone location", sendGPS) { sendGPS = it }
                 SwitchRow("Send demo data too", sendDemo) { sendDemo = it }
-                SwitchRow("Send corrected battery %% (%+d %%)".format(socOffset), adjustedSoc) { adjustedSoc = it }
+                SwitchRow("Send corrected battery % (${io.github.shotnine.energican.model.SignalStore.correctionLabel})", adjustedSoc) { adjustedSoc = it }
                 OutlinedTextField(carModel, { carModel = it.trim() }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                     label = { Text("ABRP car model code (optional)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))

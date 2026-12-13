@@ -175,7 +175,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                     Segmented(listOf("always" to "Always", "connected" to "Connected", "off" to "Off"), keepOn) { keepOn = it }
                 }
             }
-            Group("Battery", "If the app's battery % differs from your dash, press − or + until it matches, or tap the battery on the Dash or Charge screen. Battery size is used for charge times, ABRP and range.") {
+            Group("Battery", "If the app's battery % differs from your dash, press − or + until it matches, or tap the battery on the Dash or Charge screen. Battery size is used for charge times, ABRP and range.\n\nHidden reserve (experimental): try this if the gap to your dash grows as the battery empties (for example 1 % apart when full, 3 % at 40 %). Some bikes seem to keep the bottom few percent out of the dash's number; 5 % fits the readings we have. Set it first, then use the correction above for any gap that's left.") {
                 model.tickCount // refresh with new data
                 var socOffset by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0)
                 val soc = model.signals.value(io.github.shotnine.energican.model.SignalRole.SOC)
@@ -183,6 +183,9 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 ValueRow("Your bike", (if (bikeName.isEmpty()) "" else "$bikeName · ") + "%.1f kWh  ›".format(io.github.shotnine.energican.model.BatteryPack.capacityKWh)) { nav.push("batterysize") }
                 StepperRow("Battery % correction", correctionLabel(socOffset) + (soc?.let { " · app shows ${f0(it)} %" } ?: ""),
                     { socOffset = maxOf(-10, socOffset - 1) }, { socOffset = minOf(10, socOffset + 1) })
+                var socReserve by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_RESERVE_KEY, 0)
+                StepperRow("Hidden reserve (experimental)", if (socReserve == 0) "Off" else "$socReserve %",
+                    { socReserve = maxOf(0, socReserve - 1) }, { socReserve = minOf(10, socReserve + 1) })
             }
             Group(footer = "Optional: keep a record of services, repairs and software updates, and share it as text or a spreadsheet.") {
                 ValueRow("Service history", if (model.service.entries.isEmpty()) "›" else "${model.service.entries.size}  ›") { nav.push("service") }

@@ -907,8 +907,10 @@ private fun RideBlock(model: AppModel, id: String, power: Double?, speedSize: In
         "indicators" -> IndicatorBlock(model)
         "speed" -> SpeedBlock(model, speedSize)
         "power" -> Row(Modifier.fillMaxWidth()) {
-            Readout(power?.let { f0(abs(it)) } ?: "–", if ((power ?: 0.0) < -0.5) "kW regen" else "kW", 44.sp,
-                drawColour(power), Modifier.weight(1f))
+            val plugged = model.charging.state.session.charging
+            Readout(power?.let { f0(abs(it)) } ?: "–",
+                if (plugged && (power ?: 0.0) < 0) "kW charging" else if ((power ?: 0.0) < -0.5) "kW regen" else "kW", 44.sp,
+                if (plugged) Palette.drive else drawColour(power), Modifier.weight(1f))
             val wh = power?.let { p -> model.currentSpeedKmh?.takeIf { it > 5 }?.let { p * 1000 / it } }
             Readout(wh?.let { f0(abs(if (useMiles) it * 1.609344 else it)) } ?: "–", if (useMiles) "Wh/mi" else "Wh/km", 44.sp,
                 drawColour(wh?.let { it / 150 * 50 }), Modifier.weight(1f))
@@ -941,6 +943,15 @@ private fun IndicatorBlock(model: AppModel) {
     val showStand by Prefs.bool("ride.showStand", true)
     val showPark by Prefs.bool("ride.showParkAssist", true)
     val showGo by Prefs.bool("ride.showGo", true)
+    // While charging the ride-state frames aren't read and the bike changes them on plug-in: say so.
+    val session = model.charging.state.session
+    if (session.charging) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Indicator(if (session == ChargeController.Session.DC) "PLUGGED IN · DC CHARGING" else "PLUGGED IN · AC CHARGING",
+                Icons.Default.Power, Palette.drive, nowSec(), showAge = false)
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (showPark && model.parkAssist != AppModel.ParkAssist.OFF) {
             val rev = model.parkAssist == AppModel.ParkAssist.REVERSE
@@ -1173,8 +1184,9 @@ private fun drawColour(kw: Double?): Color {
 }
 
 @Composable
-private fun Indicator(text: String, icon: ImageVector, color: Color, since: Double) {
-    val showAge by Prefs.bool("ride.showAge", true)
+private fun Indicator(text: String, icon: ImageVector, color: Color, since: Double, showAge: Boolean = true) {
+    val ageOn by Prefs.bool("ride.showAge", true)
+    val showAge = showAge && ageOn
     Row(Modifier.padding(top = 6.dp).background(color, CircleShape).padding(horizontal = 14.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = Color.Black, modifier = Modifier.size(18.dp))
@@ -1499,7 +1511,11 @@ private fun ChargeDash(model: AppModel, nav: Nav) {
             Row(Modifier.padding(top = 10.dp)) {
                 Stat(when (powerSource) { "charger" -> "Charger"; "wall" -> "Wall"; else -> "Battery" }, power?.let { "%.2f kW".format(it) } ?: "–", Palette.drive,
                     onTap = { powerSource = when (powerSource) { "battery" -> "charger"; "charger" -> "wall"; else -> "battery" } })
-                Stat("Current", sig.value(SignalRole.PACK_CURRENT)?.let { "%.1f A".format(abs(it)) } ?: "–")
+                // The current follows the power choice: into the pack (lower than the wall setting), charger output, or wall.
+                val amps = when (powerSource) { "charger" -> sig.valueNamed("Charger DC current"); "wall" -> s.mainsA
+                    else -> sig.value(SignalRole.PACK_CURRENT)?.let { abs(it) } }
+                Stat(when (powerSource) { "charger" -> "Charger A"; "wall" -> "Wall A"; else -> "Into battery" }, amps?.let { "%.1f A".format(it) } ?: "–",
+                    onTap = { powerSource = when (powerSource) { "battery" -> "charger"; "charger" -> "wall"; else -> "battery" } })
                 Stat("Pack", sig.value(SignalRole.PACK_VOLTAGE)?.let { "%.0f V".format(it) } ?: "–")
             }
         }

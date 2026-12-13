@@ -50,7 +50,7 @@ fun RidesScreen(model: AppModel, nav: Nav, activity: MainActivity, onBack: (() -
                 if (ride != null) {
                     model.tickCount
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(Units.speed(rides.currentSpeedKmh, useMiles), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                        Text(Units.speed(rides.liveSpeedKmh, useMiles), fontSize = 44.sp, fontWeight = FontWeight.Bold)
                         Row { Metric("Distance", Units.distance(ride.distanceKm, useMiles)); Metric("Time", hms(ride.durationSec)) }
                         Row { Metric("Energy", ride.energyKWh?.let { "%.2f kWh".format(it) } ?: "–"); Metric("Efficiency", ride.whPerKm?.let { Units.efficiency(it, useMiles) } ?: "–") }
                         Row { Metric("Charge used", ride.socUsed?.let { "%.1f %%".format(it) } ?: "–"); Metric("Top speed", Units.speed(ride.maxSpeedKmh, useMiles)) }
@@ -103,7 +103,7 @@ private fun RideDetail(r: Ride, useMiles: Boolean, onBack: () -> Unit, onDelete:
                 ValueRow("Started", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(r.start)))
                 ValueRow("Duration", hms(r.durationSec))
                 ValueRow("Distance", Units.distance(r.distanceKm, useMiles))
-                ValueRow("Average moving speed", Units.speed(r.avgMovingSpeedKmh, useMiles))
+                ValueRow("Average moving speed", r.plausibleAvgMovingSpeedKmh?.let { Units.speed(it, useMiles) } ?: "–")
                 ValueRow("Top speed", Units.speed(r.maxSpeedKmh, useMiles))
                 r.energyKWh?.let { ValueRow("Net energy", "%.2f kWh".format(it)) }
                 r.regenKWh?.let { ValueRow("Regenerated", "%.2f kWh".format(it)) }

@@ -169,6 +169,14 @@ class SignalStore(private val context: Context) {
         return if (role == SignalRole.SOC) adjustedSoc(v) else v
     }
 
+    /** The value only if it arrived within the last [maxAge] seconds. */
+    fun freshValue(role: SignalRole, maxAge: Double): Double? {
+        val def = signals.firstOrNull { it.role == role } ?: return null
+        val r = readings[def.id] ?: return null
+        if (io.github.shotnine.energican.ble.nowSec() - r.time > maxAge) return null
+        return if (role == SignalRole.SOC) adjustedSoc(r.value) else r.value
+    }
+
     fun rawValue(role: SignalRole): Double? {
         val def = signals.firstOrNull { it.role == role } ?: return null
         return readings[def.id]?.value
@@ -178,7 +186,21 @@ class SignalStore(private val context: Context) {
         /** Settings → Battery %: added to the BMS state of charge (whole %, may be negative). */
         const val SOC_OFFSET_KEY = "soc.offset"
         val socOffset: Int get() = Prefs.int(SOC_OFFSET_KEY, 0).value
-        fun adjustedSoc(raw: Double) = (raw + socOffset).coerceIn(0.0, 100.0)
+        /** Experimental: a bottom reserve (whole %, 0 = off) the dash seems to hide. The dash then reads
+         *  (BMS − reserve) ÷ (100 − reserve) × 100. Applied before the fixed correction. */
+        const val SOC_RESERVE_KEY = "soc.reserve"
+        val socReserve: Int get() = Prefs.int(SOC_RESERVE_KEY, 0).value.coerceIn(0, 10)
+        fun adjustedSoc(raw: Double): Double {
+            val r = socReserve.toDouble()
+            val scaled = if (r > 0) (raw - r) / (100 - r) * 100 else raw
+            return (scaled + socOffset).coerceIn(0.0, 100.0)
+        }
+        /** Short text for the corrections in use. */
+        val correctionLabel: String get() {
+            val parts = listOfNotNull(socReserve.takeIf { it > 0 }?.let { "reserve $it %" },
+                socOffset.takeIf { it != 0 }?.let { "%+d %%".format(it) })
+            return if (parts.isEmpty()) "None" else parts.joinToString(", ")
+        }
     }
 
     fun valueNamed(name: String): Double? {

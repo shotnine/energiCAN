@@ -231,7 +231,7 @@ class AppModel(context: Context) {
             if (p > peakPowerKW) peakPowerKW = p
             if (-p > peakRegenKW) peakRegenKW = -p
         }
-        rides.tick(currentPowerKW, signals.value(SignalRole.SOC))
+        rides.tick(currentPowerKW, signals.value(SignalRole.SOC), bikeSpeedKmh)
         if (needsLockCheck && (currentSpeedKmh ?: 0.0) > 3) needsLockCheck = false
         val b = blinker
         var toggled = false
@@ -283,6 +283,18 @@ class AppModel(context: Context) {
     /** "dash" (speedometer, 0x104, read with the turn signals), "wheel", "front" or "gps". */
     val speedSource get() = Prefs.string("speedSource", "dash").value
     val speedFromDash get() = speedSource == "dash" || speedSource == "gps"
+
+    /** The bike's own speed (no GPS), only while fresh: for ride top speed and moving time. */
+    val bikeSpeedKmh: Double?
+        get() {
+            val dash = signals.freshValue(SignalRole.DASH_SPEED, 3.0); val rear = signals.freshValue(SignalRole.SPEED, 3.0)
+            return when (speedSource) {
+                "wheel" -> rear ?: dash
+                "front" -> signals.signals.firstOrNull { it.name == "Speed (front wheel)" }?.let { signals.readings[it.id] }
+                    ?.takeIf { io.github.shotnine.energican.ble.nowSec() - it.time <= 3 }?.value ?: rear ?: dash
+                else -> dash ?: rear
+            }
+        }
 
     val currentSpeedKmh: Double?
         get() {

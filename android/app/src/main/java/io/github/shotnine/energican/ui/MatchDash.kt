@@ -75,6 +75,8 @@ fun MatchDashScreen(model: AppModel, onCompare: () -> Unit, onBack: (() -> Unit)
             Group(" ", "The battery and the dash can differ by a few percent. The correction is used everywhere in the app. ABRP gets the battery's own number unless you change that in ABRP settings.") {
                 if (raw != null) ValueRow("Battery sends", "$raw %")
                 ValueRow("Correction", correctionLabel(offset))
+                val reserve by Prefs.int(SignalStore.SOC_RESERVE_KEY, 0)
+                if (reserve > 0) ValueRow("Hidden reserve (experimental)", "$reserve %")
                 if (offset != 0) ActionRow("Remove correction") { offset = 0 }
                 if (abs(offset) == 10) Footnote("10 % is the most the app can correct.", color = Palette.high, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
