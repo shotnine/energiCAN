@@ -181,6 +181,27 @@ class LogicTest {
     private fun lane(s: Double, kmh: Double, peak: Double) =
         Leg(s, { kmh }, { t -> peak * Math.PI / s * Math.sin(2 * Math.PI * t / s) })
 
+    @Test fun leanTurnFiresOnlyWhenUpright() {
+        // Left signal, 40 km/h, no gyro: lean left 20° for 3 s, then upright.
+        val set = SignalWatcher.Settings(leftOnSeconds = 20.0, turn = true, straightSeconds = 3.0)
+        fun run(leanSide: Double): Double? {
+            val w = SignalWatcher(); var t = 0.0; var first: Double? = null
+            while (t < 15) {
+                val lean = if (t >= 2 && t < 5) 20.0 * leanSide else 0.0
+                val v = w.update(true, t, 40.0, null, set, lean)
+                if (v.turnDone) { assertEquals(0.0, lean, 0.0); if (first == null) first = t }
+                t += 0.2
+            }
+            return first
+        }
+        assertEquals(8.0, run(-1.0)!!, 0.3)    // leaned left: fires 3 s after upright
+        assertNull(run(1.0))                  // leaned the other way: not a turn for this signal
+        // Still leaned over in a long bend: "left on" waits.
+        val w = SignalWatcher(); var t = 0.0; var leftOn = false
+        while (t < 20) { if (w.update(true, t, 60.0, 0.0, set.copy(leftOnSeconds = 5.0, turn = false), -15.0).leftOn) leftOn = true; t += 0.2 }
+        assertFalse(leftOn)
+    }
+
     @Test fun waitingToTurnLeftStaysQuiet() {
         // Brake, wait 60 s at the light, turn, then the signal goes off.
         val f = ride(hold(5.0, 60.0), Leg(6.0, { 60 - it * 10 }), hold(60.0, 0.0), Leg(5.0, { 5 + it * 4 }, { 18.0 }), hold(2.0, 30.0))

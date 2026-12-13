@@ -306,7 +306,9 @@ final class AppModel: ObservableObject {
             blinkPhase += 1
             if blinkPhase % 2 == 0 { blinkLit.toggle(); toggled = true }
         }
-        blinkerAlerts.update(blinker: b, onFor: blinkerOnFor, speedKmh: currentSpeedKmh,
+        // The bike's lean, only while 0x102 is fresh (it's read together with the speed while riding).
+        let lean = Date().timeIntervalSince1970 - standTime < 3 ? rollDeg : nil
+        blinkerAlerts.update(blinker: b, onFor: blinkerOnFor, speedKmh: currentSpeedKmh, leanDeg: lean,
                              toggled: toggled, lit: blinkLit, dt: 0.2, demo: demo != nil)
         if demo == nil, let odo = signals.value(for: .odometer) { counters.observe(odo: odo) }
         updateIdle()

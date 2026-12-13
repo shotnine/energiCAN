@@ -185,6 +185,9 @@ class BlinkerAlerts(context: Context) : SensorEventListener {
     val clicksOn get() = Prefs.bool("blinker.click", false).value
     /** Seconds the signal must be on before clicking starts (0 = right away). */
     val clickDelay get() = Prefs.double("blinker.clickDelay", 0.0).value
+    /** "always", or "forgotten": click only while riding with the signal judged forgotten. */
+    private val clickWhen get() = Prefs.string("blinker.clickWhen", "always").value
+    private val useLean get() = Prefs.bool("blinker.useLean", true).value
     val nagVisual get() = Prefs.bool("blinker.nagVisual", true).value
     private val nagAudio get() = Prefs.bool("blinker.nagAudio", false).value
     private val nagSeconds get() = Prefs.double("blinker.nagSeconds", 20.0).value
@@ -197,19 +200,25 @@ class BlinkerAlerts(context: Context) : SensorEventListener {
     private var side = AppModel.Blinker.OFF
     private val watcher = SignalWatcher()
 
-    fun update(blinker: AppModel.Blinker, onFor: Double, speedKmh: Double?, toggled: Boolean, lit: Boolean, dt: Double) {
-        if (toggled && blinker != AppModel.Blinker.OFF && clicksOn && onFor >= clickDelay) play(if (lit) Sound.TICK else Sound.TOCK)
+    fun update(blinker: AppModel.Blinker, onFor: Double, speedKmh: Double?, toggled: Boolean, lit: Boolean, dt: Double, leanDeg: Double? = null) {
+        judge(blinker, speedKmh, leanDeg)
+        if (toggled && blinker != AppModel.Blinker.OFF && clicksOn && onFor >= clickDelay && (clickWhen != "forgotten" || nagging))
+            play(if (lit) Sound.TICK else Sound.TOCK)
+    }
+
+    private fun judge(blinker: AppModel.Blinker, speedKmh: Double?, leanDeg: Double?) {
         if (blinker != side) {
             side = blinker; watcher.reset(); nagging = false
         }
         val turning = blinker == AppModel.Blinker.LEFT || blinker == AppModel.Blinker.RIGHT
-        setSensors(turning && (turnAlarmOn || laneAlarmOn))
+        val forgottenClicks = clicksOn && clickWhen == "forgotten"
+        setSensors(turning && (turnAlarmOn || laneAlarmOn || forgottenClicks))
         if (!turning) { nagging = false; return }
         val now = nowSec()
         val v = watcher.update(blinker == AppModel.Blinker.LEFT, now, speedKmh, takeHeading(),
-            SignalWatcher.Settings(nagSeconds, turnAlarmOn, laneAlarmOn, turnSeconds))
+            SignalWatcher.Settings(nagSeconds, turnAlarmOn || forgottenClicks, laneAlarmOn || forgottenClicks, turnSeconds, useLean), leanDeg)
         nagging = v.leftOn || v.turnDone || v.laneDone
-        if (((v.leftOn && nagAudio) || v.turnDone || v.laneDone) && now - lastAlarm > 6) {
+        if (((v.leftOn && nagAudio) || (v.turnDone && turnAlarmOn) || (v.laneDone && laneAlarmOn)) && now - lastAlarm > 6) {
             lastAlarm = now
             play(Sound.ALARM)
         }

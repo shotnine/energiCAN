@@ -20,6 +20,11 @@ final class BlinkerAlerts {
     var clickVolume: Float { Float(num("blinker.clickVolume", 0.6)) }
     /// Seconds the signal must be on before clicking starts (0 = right away), so short signals stay quiet.
     var clickDelay: Double { num("blinker.clickDelay", 0) }
+    /// "always": click whenever the signal is on (after the delay). "forgotten": click only while
+    /// riding with the signal judged forgotten, so the clicks themselves are the reminder.
+    var clickWhen: String { d.string(forKey: "blinker.clickWhen") ?? "always" }
+    /// Use the bike's lean angle (0x102) for turns.
+    var useLean: Bool { bool("blinker.useLean", true) }
     var nagVisual: Bool { bool("blinker.nagVisual", true) }
     var nagAudio: Bool { bool("blinker.nagAudio", false) }
     var nagSeconds: Double { num("blinker.nagSeconds", 20) }
@@ -39,9 +44,12 @@ final class BlinkerAlerts {
     // MARK: Per-tick update from AppModel
 
     /// `toggled` is true on each flash edge (the app's own 0.4 s flasher), `lit` its new phase.
-    func update(blinker: AppModel.Blinker, onFor: TimeInterval, speedKmh: Double?,
+    func update(blinker: AppModel.Blinker, onFor: TimeInterval, speedKmh: Double?, leanDeg: Double? = nil,
                 toggled: Bool, lit: Bool, dt: Double, demo: Bool) {
-        if toggled && blinker != .off && clicksOn && onFor >= clickDelay { play(lit ? .tick : .tock) }
+        defer {
+            if toggled && blinker != .off && clicksOn && onFor >= clickDelay
+                && (clickWhen != "forgotten" || nagging) { play(lit ? .tick : .tock) }
+        }
 
         if blinker != side {
             side = blinker
@@ -49,15 +57,19 @@ final class BlinkerAlerts {
             nagging = false
         }
         let turning = blinker == .left || blinker == .right   // hazards are deliberate
-        updateMotion(active: turning && (turnAlarmOn || laneAlarmOn))
+        let forgottenClicks = clicksOn && clickWhen == "forgotten"
+        updateMotion(active: turning && (turnAlarmOn || laneAlarmOn || forgottenClicks))
         guard turning else { nagging = false; return }
 
         let now = Date().timeIntervalSince1970
+        // With "click only when forgotten", the turn and lane checks run even if their alarms are off.
         let v = watcher.update(left: blinker == .left, now: now, speedKmh: speedKmh, headingDelta: takeHeading(),
-                               settings: .init(leftOnSeconds: nagSeconds, turn: turnAlarmOn,
-                                               lane: laneAlarmOn, straightSeconds: turnSeconds))
+                               leanDeg: leanDeg,
+                               settings: .init(leftOnSeconds: nagSeconds, turn: turnAlarmOn || forgottenClicks,
+                                               lane: laneAlarmOn || forgottenClicks, straightSeconds: turnSeconds,
+                                               useLean: useLean))
         nagging = v.leftOn || v.turnDone || v.laneDone
-        let wantsSound = (v.leftOn && nagAudio) || v.turnDone || v.laneDone
+        let wantsSound = (v.leftOn && nagAudio) || (v.turnDone && turnAlarmOn) || (v.laneDone && laneAlarmOn)
         if wantsSound && now - lastAlarm > 6 {
             lastAlarm = now
             play(.alarm)

@@ -72,6 +72,8 @@ struct SettingsView: View {
     @AppStorage("blinker.click") private var blinkClick = false
     @AppStorage("blinker.clickVolume") private var clickVolume = 0.6
     @AppStorage("blinker.clickDelay") private var clickDelay = 0.0
+    @AppStorage("blinker.clickWhen") private var clickWhen = "always"
+    @AppStorage("blinker.useLean") private var useLean = true
     @AppStorage("blinker.nagVisual") private var nagVisual = true
     @AppStorage("blinker.nagAudio") private var nagAudio = false
     @AppStorage("blinker.nagSeconds") private var nagSeconds = 20.0
@@ -381,16 +383,23 @@ struct SettingsView: View {
                             }
                             Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
                         }
-                        Stepper(clickDelay == 0 ? "Click: right away" : String(format: "Click: after %.0f s on", clickDelay),
-                                value: $clickDelay, in: 0...60, step: clickDelay < 10 ? 1 : 5)
+                        Picker("Click", selection: $clickWhen) {
+                            Text("Whenever it's on").tag("always")
+                            Text("Only when left on").tag("forgotten")
+                        }
+                        if clickWhen == "always" {
+                            Stepper(clickDelay == 0 ? "Click: right away" : String(format: "Click: after %.0f s on", clickDelay),
+                                    value: $clickDelay, in: 0...60, step: clickDelay < 10 ? 1 : 5)
+                        }
                     }
                     Stepper(String(format: "Left on: after %.0f s", nagSeconds), value: $nagSeconds, in: 5...120, step: 5)
                     Toggle("Left on: orange arrows", isOn: $nagVisual)
                     Toggle("Left on: alarm sound", isOn: $nagAudio)
                     Toggle("Alarm when the turn is finished", isOn: $turnAlarm)
                     Toggle("Alarm when the lane change is finished", isOn: $laneAlarm)
-                    if turnAlarm || laneAlarm {
+                    if turnAlarm || laneAlarm || (blinkClick && clickWhen == "forgotten") {
                         Stepper(String(format: "Straight for %.0f s", turnSeconds), value: $turnSeconds, in: 1...15)
+                        Toggle("Use the bike's lean angle", isOn: $useLean)
                     }
                     if nagAudio || turnAlarm || laneAlarm {
                         Button("Play the alarm") { model.blinkerAlerts.preview(.alarm) }
@@ -398,7 +407,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Turn signals")
                 } footer: {
-                    Text("\"Left on\" counts steady riding above 15 km/h. It starts over when you stop and pauses while you slow down, so waiting to turn doesn't set it off; hazards never do. \"Turn finished\" and \"lane change finished\" use the phone's motion sensors and the bike's speed: after a real turn (45° or more), or after moving over about a lane above 30 km/h, if you've then ridden on for the set time with the signal still on, the alarm sounds. Lane changes are an estimate: a gentle one, or one on a bend, can be missed. The phone needs to be mounted on the bike. Sounds play over music and through a connected helmet headset. The bike only reports its signals in bursts, so sound and arrows can lag the real lamp by up to a second or two.")
+                    Text("\"Left on\" counts steady riding above 15 km/h. It starts over when you stop and pauses while you slow down, so waiting to turn doesn't set it off; hazards never do. \"Turn finished\" and \"lane change finished\" use the phone's motion sensors and the bike's speed: after a real turn (45° or more), or after moving over about a lane above 30 km/h, if you've then ridden on for the set time with the signal still on, the alarm sounds. Lane changes are an estimate: a gentle one, or one on a bend, can be missed. The phone needs to be mounted on the bike. \"Use the bike's lean angle\" also counts leaning into a turn (12° or more towards the signal) as a turn, and keeps quiet while the bike is still leaned over. \"Click: only when left on\" keeps the clicks silent until the signal looks forgotten while you ride (left on, turn finished or lane change finished), so the clicking itself is the reminder. Sounds play over music and through a connected helmet headset. The bike only reports its signals in bursts, so sound and arrows can lag the real lamp by up to a second or two.")
                 }
                 Section {
                     Picker("Range shown", selection: $conservative) {

@@ -8,7 +8,7 @@ import kotlin.math.sin
 
 /** Decides whether a turn signal looks forgotten; see SignalWatcher.swift for the rules. Pure logic. */
 class SignalWatcher {
-    data class Settings(val leftOnSeconds: Double = 20.0, val turn: Boolean = false, val lane: Boolean = false, val straightSeconds: Double = 3.0)
+    data class Settings(val leftOnSeconds: Double = 20.0, val turn: Boolean = false, val lane: Boolean = false, val straightSeconds: Double = 3.0, val useLean: Boolean = true)
     data class Verdict(val leftOn: Boolean = false, val turnDone: Boolean = false, val laneDone: Boolean = false)
     private class Sample(val time: Double, val heading: Double, val speed: Double, val dt: Double)
 
@@ -21,14 +21,16 @@ class SignalWatcher {
     private var laneHeading = 0.0
     private val track = ArrayList<Sample>()
     private val speeds = ArrayList<Pair<Double, Double>>()
+    private var leanFor = 0.0
 
     fun reset() {
         last = null; leftOnFor = 0.0; heading = 0.0; turned = false; straightSince = null
-        laneAt = null; laneHeading = 0.0; track.clear(); speeds.clear()
+        laneAt = null; laneHeading = 0.0; track.clear(); speeds.clear(); leanFor = 0.0
     }
 
-    /** [headingDelta]: degrees turned since the previous call (+ = left), null without a gyro. */
-    fun update(left: Boolean, now: Double, speedKmh: Double?, headingDelta: Double?, settings: Settings): Verdict {
+    /** [headingDelta]: degrees turned since the previous call (+ = left), null without a gyro.
+     *  [leanDeg]: the bike's roll (+ = right), null when unknown. */
+    fun update(left: Boolean, now: Double, speedKmh: Double?, headingDelta: Double?, settings: Settings, leanDeg: Double? = null): Verdict {
         val dt = min(1.0, max(0.0, now - (last ?: now)))
         last = now
         if (speedKmh != null && speedKmh < 3) {
@@ -42,14 +44,20 @@ class SignalWatcher {
         heading += headingDelta ?: 0.0
         val speed = speedKmh ?: 0.0
 
-        val steady = speed > 15 && !slowing && abs(yaw ?: 0.0) < 10
+        val lean = if (settings.useLean) leanDeg else null
+        val leaning = lean != null && abs(lean) >= 8
+        val steady = speed > 15 && !slowing && abs(yaw ?: 0.0) < 10 && !leaning
         if (steady) leftOnFor += dt
         val leftOn = steady && leftOnFor > settings.leftOnSeconds
 
         var turnDone = false
-        if (settings.turn && yaw != null) {
+        if (settings.turn && (yaw != null || lean != null)) {
             if (abs(heading) >= 45) turned = true
-            if (turned && abs(yaw) < 6 && (speedKmh == null || speed > 8)) {
+            if (lean != null && lean * (if (left) -1 else 1) >= 12) {
+                leanFor += dt
+                if (leanFor >= 1) turned = true
+            } else leanFor = 0.0
+            if (turned && abs(yaw ?: 0.0) < 6 && !leaning && (speedKmh == null || speed > 8)) {
                 val since = straightSince ?: now.also { straightSince = it }
                 turnDone = now - since >= settings.straightSeconds
             } else straightSince = null
@@ -66,7 +74,7 @@ class SignalWatcher {
                 }
             } else track.clear()
             if (abs(heading - laneHeading) > 20) laneAt = null   // it was the start of a turn
-            if (slowing && laneAt != null) laneAt = now          // e.g. braking in a turn lane
+            if ((slowing || leaning) && laneAt != null) laneAt = now  // e.g. braking in a turn lane, or still in a bend
             laneDone = steady && laneAt?.let { now - it >= settings.straightSeconds } == true
         }
         return Verdict(leftOn, turnDone, laneDone)

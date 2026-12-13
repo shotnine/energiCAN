@@ -10,12 +10,16 @@ import Foundation
 ///  - Lane change finished: the bike moved about a lane's width towards the signal and its heading
 ///    came back to where it was, then rode on for `straightSeconds`. A plain bend doesn't count,
 ///    because there the heading doesn't come back.
+///  - Lean (the bike's tilt sensor, optional): leaned 12° or more towards the signal for a second
+///    also counts as a turn, and while the bike is still leaned over (8° or more either way)
+///    nothing counts as forgotten: the rider is still in the turn.
 struct SignalWatcher {
     struct Settings {
         var leftOnSeconds = 20.0
         var turn = false
         var lane = false
         var straightSeconds = 3.0
+        var useLean = true
     }
 
     struct Verdict: Equatable {
@@ -35,9 +39,12 @@ struct SignalWatcher {
     private var laneHeading = 0.0
     private var track: [Sample] = []
     private var speeds: [(time: Double, kmh: Double)] = []
+    private var leanFor = 0.0
 
     /// `headingDelta`: degrees turned since the previous call (+ = left), nil without a gyro.
-    mutating func update(left: Bool, now: Double, speedKmh: Double?, headingDelta: Double?, settings: Settings) -> Verdict {
+    /// `leanDeg`: the bike's roll (+ = right), nil when unknown.
+    mutating func update(left: Bool, now: Double, speedKmh: Double?, headingDelta: Double?, leanDeg: Double? = nil,
+                         settings: Settings) -> Verdict {
         let dt = min(1, max(0, now - (last ?? now)))
         last = now
 
@@ -55,14 +62,23 @@ struct SignalWatcher {
         let speed = speedKmh ?? 0
 
         var out = Verdict()
+        let lean = settings.useLean ? leanDeg : nil
+        let leaning = lean.map { abs($0) >= 8 } ?? false
 
-        let steady = speed > 15 && !slowing && abs(yaw ?? 0) < 10
+        let steady = speed > 15 && !slowing && abs(yaw ?? 0) < 10 && !leaning
         if steady { leftOnFor += dt }
         out.leftOn = steady && leftOnFor > settings.leftOnSeconds
 
-        if settings.turn, let yaw {
+        if settings.turn, yaw != nil || lean != nil {
             if abs(heading) >= 45 { turned = true }
-            if turned && abs(yaw) < 6 && (speedKmh == nil || speed > 8) {
+            if let lean, lean * (left ? -1 : 1) >= 12 {
+                leanFor += dt
+                if leanFor >= 1 { turned = true }
+            } else {
+                leanFor = 0
+            }
+            let straight = abs(yaw ?? 0) < 6 && !leaning
+            if turned && straight && (speedKmh == nil || speed > 8) {
                 if straightSince == nil { straightSince = now }
                 out.turnDone = now - straightSince! >= settings.straightSeconds
             } else {
@@ -83,7 +99,7 @@ struct SignalWatcher {
                 track.removeAll()
             }
             if abs(heading - laneHeading) > 20 { laneAt = nil }   // it was the start of a turn
-            if slowing, laneAt != nil { laneAt = now }            // e.g. braking in a turn lane
+            if slowing || leaning, laneAt != nil { laneAt = now } // e.g. braking in a turn lane, or still in a bend
             if let laneAt, steady { out.laneDone = now - laneAt >= settings.straightSeconds }
         }
         return out

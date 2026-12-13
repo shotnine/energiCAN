@@ -125,6 +125,8 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
     var blinkClick by Prefs.bool("blinker.click", false)
     var clickVolume by Prefs.double("blinker.clickVolume", 0.6)
     var clickDelay by Prefs.double("blinker.clickDelay", 0.0)
+    var clickWhen by Prefs.string("blinker.clickWhen", "always")
+    var useLean by Prefs.bool("blinker.useLean", true)
     var nagVisual by Prefs.bool("blinker.nagVisual", true)
     var nagAudio by Prefs.bool("blinker.nagAudio", false)
     var nagSeconds by Prefs.double("blinker.nagSeconds", 20.0)
@@ -329,7 +331,7 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                     SwitchRow("Only with the side stand down", idleStandOnly) { idleStandOnly = it }
                 }
             }
-            Group("Turn signals", "\"Left on\" counts steady riding above 15 km/h. It starts over when you stop and pauses while you slow down, so waiting to turn doesn't set it off; hazards never do. \"Turn finished\" and \"lane change finished\" use the phone's motion sensors and the bike's speed: after a real turn (45° or more), or after moving over about a lane above 30 km/h, if you've then ridden on for the set time with the signal still on, the alarm sounds. Lane changes are an estimate: a gentle one, or one on a bend, can be missed. The phone needs to be mounted on the bike. The bike only reports its signals in bursts, so sound and arrows can lag the lamp by a second or two.") {
+            Group("Turn signals", "\"Left on\" counts steady riding above 15 km/h. It starts over when you stop and pauses while you slow down, so waiting to turn doesn't set it off; hazards never do. \"Turn finished\" and \"lane change finished\" use the phone's motion sensors and the bike's speed: after a real turn (45° or more), or after moving over about a lane above 30 km/h, if you've then ridden on for the set time with the signal still on, the alarm sounds. Lane changes are an estimate: a gentle one, or one on a bend, can be missed. The phone needs to be mounted on the bike. \"Use the bike's lean angle\" also counts leaning into a turn (12° or more towards the signal) as a turn, and keeps quiet while the bike is still leaned over. \"Click only when left on\" keeps the clicks silent until the signal looks forgotten while you ride (left on, turn finished or lane change finished), so the clicking itself is the reminder. The bike only reports its signals in bursts, so sound and arrows can lag the lamp by a second or two.") {
                 SwitchRow("Turn signal and hazard arrows", showBlinkers) { showBlinkers = it }
                 if (showBlinkers) {
                     SwitchRow("Flash the arrows", blinkFlash) { blinkFlash = it }
@@ -339,7 +341,9 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 if (blinkClick) StepperRow("Click volume", "%.0f %%".format(clickVolume * 100),
                     { clickVolume = maxOf(0.1, clickVolume - 0.1); model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.TICK) },
                     { clickVolume = minOf(1.0, clickVolume + 0.1); model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.TICK) })
-                if (blinkClick) StepperRow("Click", if (clickDelay == 0.0) "right away" else "after %.0f s on".format(clickDelay),
+                if (blinkClick) SwitchRow("Click only when left on", clickWhen == "forgotten",
+                    subtitle = "Silent until the signal looks forgotten while you ride") { clickWhen = if (it) "forgotten" else "always" }
+                if (blinkClick && clickWhen != "forgotten") StepperRow("Click", if (clickDelay == 0.0) "right away" else "after %.0f s on".format(clickDelay),
                     { clickDelay = maxOf(0.0, clickDelay - (if (clickDelay <= 10) 1 else 5)) },
                     { clickDelay = minOf(60.0, clickDelay + (if (clickDelay < 10) 1 else 5)) })
                 StepperRow("Left on: after", "%.0f s".format(nagSeconds), { nagSeconds = maxOf(5.0, nagSeconds - 5) }, { nagSeconds = minOf(120.0, nagSeconds + 5) })
@@ -347,7 +351,9 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 SwitchRow("Left on: alarm sound", nagAudio) { nagAudio = it }
                 SwitchRow("Alarm when the turn is finished", turnAlarm) { turnAlarm = it }
                 SwitchRow("Alarm when the lane change is finished", laneAlarm) { laneAlarm = it }
-                if (turnAlarm || laneAlarm) StepperRow("Straight for", "%.0f s".format(turnSeconds), { turnSeconds = maxOf(1.0, turnSeconds - 1) }, { turnSeconds = minOf(15.0, turnSeconds + 1) })
+                val watching = turnAlarm || laneAlarm || (blinkClick && clickWhen == "forgotten")
+                if (watching) StepperRow("Straight for", "%.0f s".format(turnSeconds), { turnSeconds = maxOf(1.0, turnSeconds - 1) }, { turnSeconds = minOf(15.0, turnSeconds + 1) })
+                if (watching) SwitchRow("Use the bike's lean angle", useLean) { useLean = it }
                 if (nagAudio || turnAlarm || laneAlarm) ActionRow("Play the alarm") { model.blinkerAlerts.preview(io.github.shotnine.energican.model.BlinkerAlerts.Sound.ALARM) }
             }
             Group("Range", (if (conservative)

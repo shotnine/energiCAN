@@ -245,7 +245,9 @@ class AppModel(context: Context) {
             blinkPhase++
             if (blinkPhase % 2 == 0) { blinkLit = !blinkLit; toggled = true }
         }
-        blinkerAlerts.update(b, blinkerOnFor, currentSpeedKmh, toggled, blinkLit, 0.2)
+        // The bike's lean, only while 0x102 is fresh (read together with the speed while riding).
+        val lean = if (nowSec() - standTime < 3) rollDeg else null
+        blinkerAlerts.update(b, blinkerOnFor, currentSpeedKmh, toggled, blinkLit, 0.2, lean)
         if (demo == null) signals.value(SignalRole.ODOMETER)?.let { counters.observe(it) }
         updateIdle()
         run {
