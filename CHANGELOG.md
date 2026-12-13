@@ -2,6 +2,19 @@
 
 Every energiCAN release, newest first. Downloads are on the [releases page](https://github.com/shotnine/energiCAN/releases). Versions not listed here (1.0.4–1.0.6, 1.0.11, 1.0.22, 1.0.26, 1.0.28) were test or TestFlight-only builds.
 
+## 1.0.31 (2026-12-13)
+
+energiCAN 1.0.31 (61), iOS and Android: turn signal clicks that only sound when you've left the signal on.
+
+**New**
+- Settings → Turn signals → Click: "Only when left on". The clicks stay silent while you wait at a light, turn or change lanes, and start only once you're riding with the signal still on: left on while riding steadily, or still on after a finished turn or lane change. The clicking itself is the reminder. Stopping resets everything, and slowing down holds it off, so waiting in a turn lane stays quiet.
+- "Use the bike's lean angle" (on by default): leaning into a turn towards the signal counts as a turn even without the phone's gyro, and nothing counts as forgotten while the bike is still leaned over.
+
+**Changed**
+- The turn-finished and lane-change-finished beeps now only sound when their own alarm is turned on.
+
+The lean angle comes from the bike's tilt sensor, which may read close to 0° in a steady turn. If the Tilt page doesn't show your lean in corners, turn detection still works through the phone's motion sensors.
+
 ## 1.0.30 (2026-12-13)
 
 energiCAN 1.0.30 (60), iOS and Android: fixes from a tester's first rides and charges.

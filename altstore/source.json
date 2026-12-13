@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.31",
+          "buildVersion": "61",
+          "date": "2026-12-13",
+          "localizedDescription": "energiCAN 1.0.31 (61), iOS and Android: turn signal clicks that only sound when you've left the signal on.\n\n**New**\n- Settings → Turn signals → Click: \"Only when left on\". The clicks stay silent while you wait at a light, turn or change lanes, and start only once you're riding with the signal still on: left on while riding steadily, or still on after a finished turn or lane change. The clicking itself is the reminder. Stopping resets everything, and slowing down holds it off, so waiting in a turn lane stays quiet.\n- \"Use the bike's lean angle\" (on by default): leaning into a turn towards the signal counts as a turn even without the phone's gyro, and nothing counts as forgotten while the bike is still leaned over.\n\n**Changed**\n- The turn-finished and lane-change-finished beeps now only sound when their own alarm is turned on.\n\nThe lean angle comes from the bike's tilt sensor, which may read close to 0° in a steady turn. If the Tilt page doesn't show your lean in corners, turn detection still works through the phone's motion sensors.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.31/energiCAN-1.0.31-no-widget.ipa",
+          "size": 8646498,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.30",
           "buildVersion": "60",
           "date": "2026-12-13",
@@ -195,6 +204,16 @@
   ],
   "news": [
     {
+      "title": "energiCAN 1.0.31",
+      "identifier": "release-1.0.31",
+      "caption": "energiCAN 1.0.31 (61), iOS and Android: turn signal clicks that only sound when you've left the signal on.",
+      "date": "2026-12-13",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.31"
+    },
+    {
       "title": "energiCAN 1.0.30",
       "identifier": "release-1.0.30",
       "caption": "energiCAN 1.0.30 (60), iOS and Android: fixes from a tester's first rides and charges.",
@@ -283,16 +302,6 @@
       "appID": "com.shotnine.energican",
       "notify": true,
       "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.19"
-    },
-    {
-      "title": "energiCAN 1.0.18",
-      "identifier": "release-1.0.18",
-      "caption": "Charge screen: tap the power figure to switch between Battery (power into the pack) and Charger (the onboard charger's o",
-      "date": "2026-12-08",
-      "tintColor": "#30D158",
-      "appID": "com.shotnine.energican",
-      "notify": true,
-      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.18"
     }
   ]
 }
