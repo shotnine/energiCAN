@@ -29,42 +29,72 @@ enum BikeProfile {
     }
 }
 
-/// First launch: how to fill in the bike, so battery size is right from the start.
+/// First launch: pick the model and year (the battery size follows), or enter the capacity,
+/// or read the VIN later, so battery size is right from the start.
 struct BikeWelcome: View {
     let done: () -> Void
     @AppStorage(BikeProfile.setupKey) private var setup = ""
-    @State private var manual = false
+    @State private var model = ""
+    @State private var year = 0
+    @State private var ownSize = false
+    @State private var kWh = BatteryPack.defaultKWh
+    @State private var typeVIN = false
+
+    private var known: Double? { BikeModels.kWh(for: model) }
+    /// The size to save: the model's, unless the rider enters it or the model's isn't known.
+    private var size: Double? { ownSize || (model != "" && known == nil) ? kWh : known }
 
     var body: some View {
-        if manual {
-            NavigationStack {
+        NavigationStack {
+            if typeVIN {
                 BatterySizeView()
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { setup = "done"; done() } } }
+            } else {
+                form.navigationTitle("Your bike")
             }
-        } else {
-            VStack(spacing: 22) {
-                Spacer()
-                Image(systemName: "motorcycle").font(.system(size: 44)).foregroundStyle(.green)
-                Text("Your bike").font(.title.bold())
-                Text("energiCAN needs your bike's battery size for charge times, range and ABRP. It can read the VIN from the bike the first time you connect, or you can enter the details yourself.")
-                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Spacer()
-                Button {
-                    setup = "pending"; done()
-                } label: {
-                    Text("Read it from the bike when I connect").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                Button {
-                    manual = true
-                } label: {
-                    Text("Enter the details myself").frame(maxWidth: .infinity).padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                Button("Skip for now") { setup = "done"; done() }
-                    .font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                BikeModelPickers(model: $model, year: $year)
+            } footer: {
+                Text("energiCAN needs the battery size for charge times, range and ABRP. Pick your model and the battery size follows.")
             }
-            .padding(28)
+            Section {
+                if let known, !ownSize {
+                    LabeledContent("Battery", value: String(format: "%.1f kWh", known))
+                }
+                Toggle("Enter the battery size myself", isOn: $ownSize)
+                if size != nil, ownSize || known == nil {
+                    Stepper(value: $kWh, in: 5...40, step: 0.1) {
+                        LabeledContent("Battery size", value: String(format: "%.1f kWh", kWh))
+                    }
+                }
+            } footer: {
+                if model != "", known == nil, !ownSize {
+                    Text("The app doesn't have a confirmed battery size for this model: set it from your spec sheet.")
+                }
+            }
+            Section {
+                Button {
+                    BikeModels.apply(model: model == "other" ? "" : model, year: year, kWh: (size.map { ($0 * 10).rounded() / 10 })!)
+                    done()
+                } label: {
+                    Text("Continue").font(.headline).frame(maxWidth: .infinity)
+                }
+                .disabled(size == nil)
+            }
+            Section {
+                Button("Read the VIN from the bike when I connect") { setup = "pending"; done() }
+                Button("Type the VIN") { typeVIN = true }
+                Button("Skip for now") { setup = "done"; done() }.foregroundStyle(.secondary)
+            } header: {
+                Text("Or")
+            } footer: {
+                Text("You can change all of this later in Settings → Your bike.")
+            }
         }
     }
 }
@@ -100,5 +130,50 @@ struct BikeSetupPrompt: ViewModifier {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showBike = false } } }
                 }
             }
+    }
+}
+
+/// Energica models and the battery each shipped with (gross figure on the spec sheet; nil = not confirmed).
+enum BikeModels {
+    static let all: [(name: String, kWh: Double?)] = [
+        ("Ego", 13.4), ("Ego+", 21.5), ("Ego+ RS", 21.5),
+        ("Eva", 13.4), ("Eva EsseEsse9", 13.4), ("EsseEsse9+", 21.5), ("EsseEsse9+ RS", 21.5),
+        ("Eva Ribelle", 21.5), ("Eva Ribelle RS", 21.5),
+        ("Experia", 22.5), ("Experia 2", nil),
+    ]
+
+    static func kWh(for model: String) -> Double? { all.first { $0.name == model }?.kWh ?? nil }
+
+    static var years: [Int] { Array((2014...(Calendar.current.component(.year, from: Date()) + 1)).reversed()) }
+
+    /// Saves the bike and sets the battery size (and the charging figures scaled to it).
+    @MainActor static func apply(model: String, year: Int, kWh: Double) {
+        let d = UserDefaults.standard
+        let pack = BatteryPack(name: model, kWh: kWh)
+        d.set(model, forKey: BikeProfile.modelKey)
+        d.set(year, forKey: BikeProfile.yearKey)
+        d.set(Self.kWh(for: model) ?? 0, forKey: BikeProfile.packKey)
+        d.set(pack.kWh, forKey: BatteryPack.key)
+        d.set(pack.chargeKWh, forKey: ChargePlanner.chargeEnergyKey)
+        d.set(pack.bikeEtaWh, forKey: ChargeController.bikeEtaWhKey)
+        d.set("done", forKey: BikeProfile.setupKey)
+    }
+}
+
+/// Model and year pickers, shared by first launch and Settings → Your bike.
+struct BikeModelPickers: View {
+    @Binding var model: String
+    @Binding var year: Int
+
+    var body: some View {
+        Picker("Model", selection: $model) {
+            Text("Choose").tag("")
+            ForEach(BikeModels.all, id: \.name) { Text($0.name).tag($0.name) }
+            Text("Not listed").tag("other")
+        }
+        Picker("Model year", selection: $year) {
+            Text("Not sure").tag(0)
+            ForEach(BikeModels.years, id: \.self) { Text(String($0)).tag($0) }
+        }
     }
 }

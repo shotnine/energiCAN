@@ -7,9 +7,9 @@
 	<key>CFBundleName</key>
 	<string>energiCAN</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.28</string>
+	<string>1.0.29</string>
 	<key>CFBundleVersion</key>
-	<string>58</string>
+	<string>59</string>
 	<key>INAlternativeAppNames</key>
 	<array>
 		<dict>

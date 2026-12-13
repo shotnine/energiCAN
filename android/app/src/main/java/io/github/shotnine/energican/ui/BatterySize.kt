@@ -56,9 +56,9 @@ fun BatterySizeScreen(model: AppModel, onMatchDash: (() -> Unit)?, autoRead: Boo
     val energy = model.signals.value(SignalRole.RESIDUAL_ENERGY)?.takeIf { it > 0 }
     val soc = model.signals.rawValue(SignalRole.SOC)?.takeIf { it >= 10 }
 
-    val bikeModel by Prefs.string(BikeProfile.MODEL, "")
-    val bikeYear by Prefs.int(BikeProfile.YEAR, 0)
-    val bikePack by Prefs.double(BikeProfile.PACK, 0.0)
+    var bikeModel by Prefs.string(BikeProfile.MODEL, "")
+    var bikeYear by Prefs.int(BikeProfile.YEAR, 0)
+    var bikePack by Prefs.double(BikeProfile.PACK, 0.0)
     var keepVin by Prefs.bool(BikeProfile.KEEP_VIN, false)
     var savedVin by Prefs.string(BikeProfile.VIN, "")
     // The VIN is kept only if the rider turns on Keep the VIN; otherwise it's cleared once understood.
@@ -91,25 +91,7 @@ fun BatterySizeScreen(model: AppModel, onMatchDash: (() -> Unit)?, autoRead: Boo
             onDismiss = { confirmPack = null }) { use(p); confirmPack = null }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        if (backLabel == null) Bar("Your bike", onBack)
-        else Bar("Your bike") { TextButton(onBack) { Text(backLabel) } }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            if (bikeModel.isNotEmpty() || bikeYear > 0 || savedVin.isNotEmpty()) {
-                Group("Your bike", if (bikePack > 0 && abs(bikePack - capacity) >= 0.05)
-                    "The battery size the app uses differs from this model's spec sheet. Pick your bike below if that's a mistake."
-                    else "From the VIN: maker, model and year. Energica hasn't published what the other VIN characters mean, so options and equipment can't be read from it.") {
-                    ValueRow("Maker", "Energica (Italy)")
-                    ValueRow("Model", bikeModel.ifEmpty { "Not known" })
-                    if (bikeYear > 0) ValueRow("Model year", "$bikeYear")
-                    if (bikePack > 0) ValueRow("Battery on the spec sheet", "%.1f kWh".format(bikePack))
-                    ValueRow("Battery size the app uses", "%.1f kWh".format(capacity))
-                    if (savedVin.isNotEmpty()) {
-                        ValueRow("VIN", savedVin)
-                        ActionRow("Forget the VIN", color = Palette.hot) { savedVin = ""; keepVin = false }
-                    }
-                }
-            }
+    val vinGroup: @Composable () -> Unit = {
             Group("Find it from your VIN", "Read it from the bike over the dongle (key on), or type it: it's on the frame and in your registration papers. Reading pauses the live data for a few seconds. The app keeps the model, year and battery size; the VIN itself only if you turn on Keep the VIN, and then only on this phone.") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(vinText, { vinText = it }, Modifier.weight(1f), label = { Text("VIN (17 characters)") }, singleLine = true,
@@ -129,14 +111,43 @@ fun BatterySizeScreen(model: AppModel, onMatchDash: (() -> Unit)?, autoRead: Boo
                 found?.let { v ->
                     val pack = BatteryPack.all.firstOrNull { it.kWh == v.kWh }
                     when {
-                        pack == null -> Footnote(if (v.model == null) "This is an Energica, but the app doesn't know the model. Pick the size below."
-                            else "The app doesn't have a confirmed battery size for this model. Pick it below.", color = Palette.high, modifier = note)
+                        pack == null -> Footnote(if (v.model == null) "This is an Energica, but the app doesn't know the model. Pick it under Model and year, or the battery under Battery pack."
+                            else "The app doesn't have a confirmed battery size for this model. Pick it under Battery pack, or set it by hand.", color = Palette.high, modifier = note)
                         abs(pack.kWh - capacity) < 0.05 -> Footnote("Battery size already matches this bike.", modifier = note)
                         else -> ActionRow("Use %.1f kWh".format(pack.kWh)) { confirmPack = pack }
                     }
                 }
             }
-            Group("Pick your bike", "Picking a bike sets the capacity and the charging figures below, replacing any you changed or matched to the dash. The charging figures were measured on the 21.5 kWh pack and are scaled for the others.") {
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (backLabel == null) Bar("Your bike", onBack)
+        else Bar("Your bike") { TextButton(onBack) { Text(backLabel) } }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            if (bikeModel.isNotEmpty() || bikeYear > 0 || savedVin.isNotEmpty()) {
+                Group("Your bike", if (bikePack > 0 && abs(bikePack - capacity) >= 0.05)
+                    "The battery size the app uses differs from this model's spec sheet. Pick your model or battery pack below if that's a mistake."
+                    else "From the VIN: maker, model and year. Energica hasn't published what the other VIN characters mean, so options and equipment can't be read from it.") {
+                    ValueRow("Maker", "Energica (Italy)")
+                    ValueRow("Model", bikeModel.ifEmpty { "Not known" })
+                    if (bikeYear > 0) ValueRow("Model year", "$bikeYear")
+                    if (bikePack > 0) ValueRow("Battery on the spec sheet", "%.1f kWh".format(bikePack))
+                    ValueRow("Battery size the app uses", "%.1f kWh".format(capacity))
+                    if (savedVin.isNotEmpty()) {
+                        ValueRow("VIN", savedVin)
+                        ActionRow("Forget the VIN", color = Palette.hot) { savedVin = ""; keepVin = false }
+                    }
+                }
+            }
+            if (autoRead) vinGroup()
+            Group("Model and year", "Picking a model offers its battery size. If yours isn't listed, set the size by hand below.") {
+                BikeModelPickers(bikeModel, bikeYear, { m ->
+                    bikeModel = if (m == "other") "" else m
+                    val k = io.github.shotnine.energican.model.BikeModels.kWh(m)
+                    bikePack = k ?: 0.0
+                    if (k != null && abs(k - capacity) >= 0.05) confirmPack = BatteryPack(m, k)
+                }) { bikeYear = it }
+            }
+            Group("Battery pack", "Picking a pack sets the capacity and the charging figures below, replacing any you changed or matched to the dash. The charging figures were measured on the 21.5 kWh pack and are scaled for the others.") {
                 BatteryPack.all.forEach { p ->
                     Row(Modifier.fillMaxWidth().clickable { use(p) }
                         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -154,9 +165,31 @@ fun BatterySizeScreen(model: AppModel, onMatchDash: (() -> Unit)?, autoRead: Boo
                 ValueRow("Bike's charge estimate", "%.0f Wh per %%".format(bikeEtaWh))
                 if (energy != null && soc != null) ValueRow("Full pack from the bike's energy left", "%.1f kWh".format(energy / (soc / 100)))
             }
+            if (!autoRead) vinGroup()
             if (onMatchDash != null) Group(footer = "Battery size doesn't change the battery %: the bike sends that itself. If it differs from the dash, match it here.") {
                 ValueRow("Match the battery % to the dash", "›") { onMatchDash() }
             }
         }
     }
+}
+
+/** A row that opens a menu of choices. */
+@Composable
+fun MenuRow(title: String, value: String, options: List<Pair<String, String>>, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        ValueRow(title, "$value  ›") { open = true }
+        androidx.compose.material3.DropdownMenu(open, { open = false }) {
+            options.forEach { (key, label) -> androidx.compose.material3.DropdownMenuItem({ Text(label) }, { onPick(key); open = false }) }
+        }
+    }
+}
+
+/** Model and year menus, shared by first launch and Settings → Your bike. "other" = not listed. */
+@Composable
+fun BikeModelPickers(model: String, year: Int, onModel: (String) -> Unit, onYear: (Int) -> Unit) {
+    val models = listOf("" to "Choose") + io.github.shotnine.energican.model.BikeModels.all.map { it.first to it.first } + ("other" to "Not listed")
+    MenuRow("Model", models.firstOrNull { it.first == model }?.second ?: model, models, onModel)
+    val years = listOf("0" to "Not sure") + io.github.shotnine.energican.model.BikeModels.years.map { "$it" to "$it" }
+    MenuRow("Model year", if (year > 0) "$year" else "Not sure", years) { onYear(it.toInt()) }
 }

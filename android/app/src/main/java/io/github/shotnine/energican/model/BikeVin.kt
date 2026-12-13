@@ -56,3 +56,29 @@ object BikeProfile {
     /** Riders who set up their bike or battery before this step existed aren't asked again. */
     val alreadySetUp get() = Prefs.string(MODEL, "").value.isNotEmpty() || Prefs.has(BatteryPack.KEY)
 }
+
+/** Energica models and the battery each shipped with (gross figure on the spec sheet; null = not confirmed). */
+object BikeModels {
+    val all: List<Pair<String, Double?>> = listOf(
+        "Ego" to 13.4, "Ego+" to 21.5, "Ego+ RS" to 21.5,
+        "Eva" to 13.4, "Eva EsseEsse9" to 13.4, "EsseEsse9+" to 21.5, "EsseEsse9+ RS" to 21.5,
+        "Eva Ribelle" to 21.5, "Eva Ribelle RS" to 21.5,
+        "Experia" to 22.5, "Experia 2" to null,
+    )
+
+    fun kWh(model: String): Double? = all.firstOrNull { it.first == model }?.second
+
+    val years: List<Int> get() = ((java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 1) downTo 2014).toList()
+
+    /** Saves the bike and sets the battery size (and the charging figures scaled to it). */
+    fun apply(model: String, year: Int, kWh: Double) {
+        val pack = BatteryPack(model, kWh)
+        Prefs.string(BikeProfile.MODEL, "").value = model
+        Prefs.int(BikeProfile.YEAR, 0).value = year
+        Prefs.double(BikeProfile.PACK, 0.0).value = kWh(model) ?: 0.0
+        Prefs.double(BatteryPack.KEY, BatteryPack.DEFAULT_KWH).value = pack.kWh
+        Prefs.double(ChargePlanner.CHARGE_ENERGY_KEY, ChargePlanner.DEFAULT_CHARGE_KWH).value = pack.chargeKWh
+        Prefs.double("charge.bikeEtaWhPerPct", 163.0).value = pack.bikeEtaWh
+        Prefs.string(BikeProfile.SETUP, "").value = "done"
+    }
+}

@@ -104,16 +104,10 @@ struct BatterySizeView: View {
                         Text("Battery size already matches this bike.").font(.footnote).foregroundStyle(.secondary)
                     } else {
                         Button(String(format: "Use %.1f kWh", pack.kWh)) { confirmPack = pack }
-                            .confirmationDialog("Change the battery size?", isPresented: Binding(get: { confirmPack != nil }, set: { if !$0 { confirmPack = nil } }),
-                                                titleVisibility: .visible, presenting: confirmPack) { pack in
-                                Button(String(format: "Use %.1f kWh", pack.kWh)) { use(pack) }
-                            } message: { _ in
-                                Text("This also replaces the charging figures, including any you matched to the dash.")
-                            }
                     }
                 } else {
-                    Text(found.model == nil ? "This is an Energica, but the app doesn't know the model. Pick the size below."
-                         : "The app doesn't have a confirmed battery size for this model. Pick it below.")
+                    Text(found.model == nil ? "This is an Energica, but the app doesn't know the model. Pick it under Model and year, or the battery under Battery pack."
+                         : "The app doesn't have a confirmed battery size for this model. Pick it under Battery pack, or set it by hand.")
                         .font(.footnote).foregroundStyle(.orange)
                 }
             }
@@ -140,7 +134,7 @@ struct BatterySizeView: View {
                 Text("Your bike")
             } footer: {
                 Text(bikePack > 0 && abs(bikePack - capacity) >= 0.05
-                     ? "The battery size the app uses differs from this model's spec sheet. Pick your bike below if that's a mistake."
+                     ? "The battery size the app uses differs from this model's spec sheet. Pick your model or battery pack below if that's a mistake."
                      : "From the VIN: maker, model and year. Energica hasn't published what the other VIN characters mean, so options and equipment can't be read from it.")
             }
         }
@@ -156,10 +150,25 @@ struct BatterySizeView: View {
         Binding(get: { v.wrappedValue }, set: { v.wrappedValue = ($0 * 10).rounded() / 10 })
     }
 
+    private var modelSection: some View {
+        Section {
+            BikeModelPickers(model: Binding(get: { bikeModel }, set: { m in
+                bikeModel = m == "other" ? "" : m
+                bikePack = BikeModels.kWh(for: m) ?? 0
+                if let k = BikeModels.kWh(for: m), abs(k - capacity) >= 0.05 { confirmPack = BatteryPack(name: m, kWh: k) }
+            }), year: $bikeYear)
+        } header: {
+            Text("Model and year")
+        } footer: {
+            Text("Picking a model offers its battery size. If yours isn't listed, set the size by hand below.")
+        }
+    }
+
     var body: some View {
         Form {
             bikeSection
-            vinSection
+            if autoRead { vinSection }
+            modelSection
             Section {
                 ForEach(BatteryPack.all) { pack in
                     Button { use(pack) } label: {
@@ -172,7 +181,7 @@ struct BatterySizeView: View {
                     }
                 }
             } header: {
-                Text("Pick your bike")
+                Text("Battery pack")
             } footer: {
                 Text("Picking a bike sets the capacity and the charging figures below, replacing any you changed or matched to the dash. The charging figures were measured on the 21.5 kWh pack and are scaled for the others.")
             }
@@ -194,11 +203,18 @@ struct BatterySizeView: View {
                 Text("Capacity is sent to ABRP, and gives the energy left and range when the bike doesn't send its own energy figure. Charge energy sets the charge times. The bike's figure is usable energy, so it normally reads below the capacity on the spec sheet.")
             }
 
+            if !autoRead { vinSection }
             Section {
                 NavigationLink("Match the battery % to the dash") { MatchDashView() }
             } footer: {
                 Text("Battery size doesn't change the battery %: the bike sends that itself. If it differs from the dash, match it here.")
             }
+        }
+        .confirmationDialog("Change the battery size?", isPresented: Binding(get: { confirmPack != nil }, set: { if !$0 { confirmPack = nil } }),
+                            titleVisibility: .visible, presenting: confirmPack) { pack in
+            Button(String(format: "Use %.1f kWh", pack.kWh)) { use(pack) }
+        } message: { _ in
+            Text("This also replaces the charging figures, including any you matched to the dash.")
         }
         .task {
             guard autoRead, !autoReadDone else { return }

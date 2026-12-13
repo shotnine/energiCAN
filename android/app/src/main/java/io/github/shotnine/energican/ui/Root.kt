@@ -244,24 +244,44 @@ private fun UnitsWelcome(done: () -> Unit) {
     }
 }
 
-/** First launch: how to fill in the bike, so battery size is right from the start. */
+/** First launch: pick the model and year (the battery size follows), or enter the capacity,
+ *  or read the VIN later, so battery size is right from the start. */
 @Composable
 private fun BikeWelcome(model: AppModel, done: () -> Unit) {
     var setup by Prefs.string(io.github.shotnine.energican.model.BikeProfile.SETUP, "")
-    var manual by remember { mutableStateOf(false) }
-    if (manual) {
+    var typeVin by remember { mutableStateOf(false) }
+    var bike by remember { mutableStateOf("") }
+    var year by remember { mutableStateOf(0) }
+    var ownSize by remember { mutableStateOf(false) }
+    var kWh by remember { mutableStateOf(io.github.shotnine.energican.model.BatteryPack.DEFAULT_KWH) }
+    if (typeVin) {
         BatterySizeScreen(model, onMatchDash = null, backLabel = "Done") { setup = "done"; done() }
         return
     }
-    Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
-        Icon(Icons.Default.TwoWheeler, null, tint = Palette.drive, modifier = Modifier.size(48.dp))
-        Text("Your bike", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("energiCAN needs your bike's battery size for charge times, range and ABRP. It can read the VIN from the bike the first time you connect, or you can enter the details yourself.",
-            color = Palette.dim, textAlign = TextAlign.Center)
-        Button({ setup = "pending"; done() }, Modifier.fillMaxWidth().height(52.dp)) { Text("Read it from the bike when I connect", fontWeight = FontWeight.SemiBold) }
-        OutlinedButton({ manual = true }, Modifier.fillMaxWidth().height(52.dp)) { Text("Enter the details myself") }
-        TextButton({ setup = "done"; done() }) { Text("Skip for now", color = Palette.dim) }
+    val known = io.github.shotnine.energican.model.BikeModels.kWh(bike)
+    val size = if (ownSize || (bike.isNotEmpty() && known == null)) kWh else known
+    Column(Modifier.fillMaxSize()) {
+        Bar("Your bike")
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Group(footer = "energiCAN needs the battery size for charge times, range and ABRP. Pick your model and the battery size follows.") {
+                BikeModelPickers(bike, year, { bike = it }) { year = it }
+            }
+            Group(footer = if (bike.isNotEmpty() && known == null && !ownSize) "The app doesn't have a confirmed battery size for this model: set it from your spec sheet." else null) {
+                if (known != null && !ownSize) ValueRow("Battery", "%.1f kWh".format(known))
+                SwitchRow("Enter the battery size myself", ownSize) { ownSize = it }
+                if (size != null && (ownSize || known == null)) StepperRow("Battery size", "%.1f kWh".format(kWh),
+                    { kWh = (Math.round((kWh - 0.1) * 10) / 10.0).coerceAtLeast(5.0) }, { kWh = (Math.round((kWh + 0.1) * 10) / 10.0).coerceAtMost(40.0) })
+            }
+            Button({ io.github.shotnine.energican.model.BikeModels.apply(if (bike == "other") "" else bike, year, size!!); done() },
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp).height(52.dp), enabled = size != null) {
+                Text("Continue", fontWeight = FontWeight.SemiBold)
+            }
+            Group("Or", "You can change all of this later in Settings → Your bike.") {
+                ActionRow("Read the VIN from the bike when I connect") { setup = "pending"; done() }
+                ActionRow("Type the VIN") { typeVin = true }
+                ActionRow("Skip for now", color = Palette.dim) { setup = "done"; done() }
+            }
+        }
     }
 }
 
