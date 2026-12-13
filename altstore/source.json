@@ -22,6 +22,15 @@
       "screenshots": [],
       "versions": [
         {
+          "version": "1.0.30",
+          "buildVersion": "60",
+          "date": "2026-12-13",
+          "localizedDescription": "energiCAN 1.0.30 (60), iOS and Android: fixes from a tester's first rides and charges.\n\n**Fixed**\n- Rides: top speed and average moving speed were wrong when the phone gave no GPS speed (for example 7 km/h top speed and 6390 km/h average). Both now come from the bike's own speed while the app is live; GPS is only a fallback. Stops no longer count as moving time. Older rides with an impossible average show \"–\".\n- Dash while charging: plugging in no longer makes the Ride screen look like the bike is on. It shows a green \"PLUGGED IN · AC CHARGING\" badge, and the power reads \"kW charging\" instead of \"kW regen\".\n\n**Changed**\n- Charge screen: the Current tile follows the Battery / Charger / Wall choice (tap either tile). \"Into battery\" is the current going into the pack, which is lower than the wall setting (6 A from the wall is about 4.3 A into the battery). \"Wall A\" shows what the bike measures from the wall.\n\n**New (experimental)**\n- Settings → Battery → Hidden reserve. If the gap between the app and your dash grows as the battery empties (for example 1 % apart when full, 3 % at 40 %), try 5 %. Set it first, then use the correction for any gap that's left.",
+          "downloadURL": "https://github.com/shotnine/energiCAN/releases/download/v1.0.30/energiCAN-1.0.30-no-widget.ipa",
+          "size": 8638410,
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.0.29",
           "buildVersion": "59",
           "date": "2026-12-13",
@@ -186,6 +195,16 @@
   ],
   "news": [
     {
+      "title": "energiCAN 1.0.30",
+      "identifier": "release-1.0.30",
+      "caption": "energiCAN 1.0.30 (60), iOS and Android: fixes from a tester's first rides and charges.",
+      "date": "2026-12-13",
+      "tintColor": "#30D158",
+      "appID": "com.shotnine.energican",
+      "notify": true,
+      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.30"
+    },
+    {
       "title": "energiCAN 1.0.29",
       "identifier": "release-1.0.29",
       "caption": "energiCAN 1.0.29 (59), iOS and Android: bike setup on first launch, a Your bike page with your VIN, and a service histor",
@@ -274,16 +293,6 @@
       "appID": "com.shotnine.energican",
       "notify": true,
       "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.18"
-    },
-    {
-      "title": "energiCAN 1.0.17",
-      "identifier": "release-1.0.17",
-      "caption": "Charge finish card reacts faster: charge power is now averaged over about 15 s instead of a minute, and it jumps to the ",
-      "date": "2026-12-08",
-      "tintColor": "#30D158",
-      "appID": "com.shotnine.energican",
-      "notify": true,
-      "url": "https://github.com/shotnine/energiCAN/releases/tag/v1.0.17"
     }
   ]
 }
