@@ -22,7 +22,7 @@ ELM327-compatible adapter) and works fully offline.
 - Large speed, with power (kW, regen in green) and live consumption side by side
 - Ride mode and regen level, read live from the bike, and **switchable from the app** (opt-in)
 - Throttle % and motor rpm in corners of your choice; turn signal and hazard arrows with a "signal still on?" nudge after a turn, a lane change or a set time (quiet while you're stopped or slowing to turn)
-- GO / kickstand down / reverse / creep-forward indicators, each showing how fresh the reading is
+- GO / kickstand down / reverse / creep-forward indicators, each showing how fresh the reading is; a PLUGGED IN badge (and "kW charging") while a charge is running
 - Optional disc-lock reminder at every key-on
 - Range: the bike's estimate, or a conservative estimate based on your speed and recent riding
 - Cell spread, lowest/highest cell, battery and motor temperatures
@@ -30,10 +30,21 @@ ELM327-compatible adapter) and works fully offline.
 - **Tilt page:** roll and pitch from the bike's attitude sensor, on a 3D bike you can turn
 
 **Charge screen**
-- AC/DC session, cable lock status, power, current and pack voltage
+- AC/DC session, cable lock status, power, current and pack voltage. Tap power or current to switch between the battery (what goes into the pack), the charger output and the wall (what the bike draws from the socket)
+- **Charge finish:** the app's estimate plus the bike's own estimate to 100 % (DC: 80 %), uncapped
 - **Charging controls** (opt-in): set AC or DC current, set the charge limit, stop charging
 - **Balance assist:** drop to a low current near the top so the pack can balance
 - **Charge planner:** "100 % in 12 hours" with an optional balancing hour; works out the current and the timeline
+
+**Battery %**
+- If the app's battery % differs from your dash, tap the battery bar and step it to what the dash shows; the correction applies everywhere in the app
+- **Hidden reserve** (experimental, Settings → Battery): for bikes where the gap to the dash grows as the battery empties
+- Compare readings at several charge levels, and keep records of the highest and lowest cell spread
+
+**Rides and ABRP**
+- Record rides: distance from GPS; top speed and moving time from the bike's own speed; net energy, regen, Wh/km and charge used
+- **ABRP live data** (opt-in): sends battery %, power, speed and (optionally) location to A Better Routeplanner with your own token and free API key, so route plans use the bike's real charge. A button on the Ride screen opens ABRP
+- Battery alerts at levels you choose, optionally switching ride mode or regen
 
 **Also**
 - Charge gets its own tab; choose which screens sit in the tab bar and which move into Settings (the Sniffer lives there by default)
@@ -50,6 +61,9 @@ ELM327-compatible adapter) and works fully offline.
 - **Demo mode**: a simulated bike, so you can explore everything without a dongle. Ride it with a virtual throttle and brake (power, consumption and range respond), tap beside the speed to work the turn signals, and drag the 3D bike to lean and pitch it
 
 ## Install
+
+What's new: see the [changelog](CHANGELOG.md).
+
 
 **iPhone, AltStore or SideStore (recommended):** add this source, then install energiCAN from it.
 Updates show up in the app automatically.
