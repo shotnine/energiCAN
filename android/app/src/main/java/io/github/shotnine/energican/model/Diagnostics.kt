@@ -93,10 +93,21 @@ class Diagnostics(private val elm: Elm327, private val frames: FrameStore) {
     }
 
     private suspend fun withIsoTp(body: suspend () -> List<Dtc>) {
-        running = true
         message = null
         note = null
         dtcs = emptyList()
+        try {
+            val result = request(body)
+            dtcs = result
+            message = note ?: if (result.isEmpty()) "The bike reports no stored fault codes." else null
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            message = e.message
+        }
+    }
+
+    /** Pauses the stream, sets up ISO-TP to the diagnostic target, runs [body], restores the monitor settings. */
+    private suspend fun <T> request(body: suspend () -> T): T {
+        running = true
         try {
             elm.stopMonitor()
             elm.expectOK("ATCAF1")
@@ -104,19 +115,35 @@ class Diagnostics(private val elm: Elm327, private val frames: FrameStore) {
             elm.expectOK("ATSH ${requestHeader.value}")
             val cea = extendedAddress.value.trim()
             if (cea.isNotEmpty()) elm.expectOK("ATCEA $cea")
-            val result = body()
-            dtcs = result
-            message = note ?: if (result.isEmpty()) "The bike reports no stored fault codes." else null
-        } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            message = e.message
+            return body()
         } finally {
             cmd("ATCEA"); cmd("ATH1"); cmd("ATCAF0")
             running = false
         }
     }
 
+    /** Asks for the VIN: OBD-II Mode 09 PID 02, then UDS F190. Not yet tried on an Energica. Read-only. */
+    suspend fun readVin(): String = request {
+        for ((c, prefix) in listOf("0902" to listOf(0x49, 0x02), "22F190" to listOf(0x62, 0xF1, 0x90))) {
+            val lines = runCatching { elm.command(c, 4.0) }.getOrNull() ?: emptyList()
+            vin(payload(lines), prefix)?.let { return@request it }
+        }
+        throw Exception("The bike didn't send its VIN. Check the key is on, or type the VIN in.")
+    }
+
     companion object {
         const val OBD = "OBD 03"
+
+        /** The 17 VIN characters after a reply's prefix (Mode 09 adds a count byte, 01, first). */
+        fun vin(bytes: List<Int>, prefix: List<Int>): String? {
+            val i = find(prefix, bytes) ?: return null
+            var rest = bytes.drop(i + prefix.size)
+            if (prefix.first() == 0x49 && rest.firstOrNull() == 0x01 && rest.size >= 18) rest = rest.drop(1)
+            val text = rest.filter { it in 0x30..0x5A }.map { it.toChar() }.joinToString("")
+            if (text.length < 17) return null
+            val v = text.take(17)
+            return if (v.all { it.isLetterOrDigit() }) v else null
+        }
 
         fun payload(lines: List<String>): List<Int> {
             val bytes = ArrayList<Int>()

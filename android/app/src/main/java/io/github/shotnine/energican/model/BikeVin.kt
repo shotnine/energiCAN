@@ -5,7 +5,7 @@ package io.github.shotnine.energican.model
  * characters 1–3 are ZNN, 4 is the model and 10 the model year.
  * [model] is null when the letter isn't in the filing; [kWh] when the pack size isn't confirmed.
  */
-data class BikeVin(val model: String?, val year: Int?, val kWh: Double?) {
+data class BikeVin(val vin: String, val model: String?, val year: Int?, val kWh: Double?) {
     class Problem(message: String) : Exception(message)
 
     companion object {
@@ -28,7 +28,31 @@ data class BikeVin(val model: String?, val year: Int?, val kWh: Double?) {
                 throw Problem("A VIN has only letters and numbers, and never I, O or Q.")
             if (!vin.startsWith("ZNN")) throw Problem("Energica VINs start with ZNN.")
             val m = models[vin[3]]
-            return BikeVin(m?.first, YEARS.indexOf(vin[9]).takeIf { it >= 0 }?.let { 2015 + it }, m?.second)
+            return BikeVin(vin, m?.first, YEARS.indexOf(vin[9]).takeIf { it >= 0 }?.let { 2015 + it }, m?.second)
         }
     }
+}
+
+/** The rider's bike: what the VIN says, kept so battery size and charge times are right. */
+object BikeProfile {
+    /** "" = not asked yet, "pending" = read the VIN when the bike is next live, "done". */
+    const val SETUP = "bike.setup"
+    const val KEEP_VIN = "bike.keepVIN"
+    const val VIN = "bike.vin"
+    const val MODEL = "bike.model"
+    const val YEAR = "bike.year"
+    /** The pack size the VIN's model has on the spec sheet (0 = not known). */
+    const val PACK = "bike.packKWh"
+
+    /** Stores what a VIN says. The VIN itself is kept only if the rider asked for that. */
+    fun remember(v: BikeVin) {
+        Prefs.string(MODEL, "").value = v.model ?: ""
+        Prefs.int(YEAR, 0).value = v.year ?: 0
+        Prefs.double(PACK, 0.0).value = v.kWh ?: 0.0
+        Prefs.string(VIN, "").value = if (Prefs.bool(KEEP_VIN, false).value) v.vin else ""
+        Prefs.string(SETUP, "").value = "done"
+    }
+
+    /** Riders who set up their bike or battery before this step existed aren't asked again. */
+    val alreadySetUp get() = Prefs.string(MODEL, "").value.isNotEmpty() || Prefs.has(BatteryPack.KEY)
 }

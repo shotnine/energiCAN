@@ -88,6 +88,7 @@ struct SettingsView: View {
     @AppStorage("landscape.columns") private var landscapeColumns = 2
     @AppStorage(SignalStore.socOffsetKey) private var socOffset = 0
     @AppStorage(BatteryPack.key) private var capacityKWh = BatteryPack.defaultKWh
+    @AppStorage(BikeProfile.modelKey) private var bikeModel = ""
     @AppStorage("autoChargeView") private var autoChargeView = true
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
     @AppStorage("dash.compactHeader") private var compactHeader = false
@@ -150,7 +151,7 @@ struct SettingsView: View {
                     NavigationLink {
                         BatterySizeView()
                     } label: {
-                        LabeledContent("Battery size", value: String(format: "%.1f kWh", capacityKWh))
+                        LabeledContent("Your bike", value: (bikeModel.isEmpty ? "" : bikeModel + " · ") + String(format: "%.1f kWh", capacityKWh))
                     }
                     Stepper(value: $socOffset, in: -10...10) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -162,6 +163,11 @@ struct SettingsView: View {
                     Text("Battery")
                 } footer: {
                     Text("If the app's battery % differs from your dash, press − or + until it matches, or tap the battery on the Dash or Charge screen. Battery size is used for charge times, ABRP and range.")
+                }
+                Section {
+                    NavigationLink("Service history") { ServiceHistoryView() }
+                } footer: {
+                    Text("Optional: keep a record of services, repairs and software updates, and share it as text or a spreadsheet.")
                 }
                 Section {
                     Toggle("Ride mode and regen controls", isOn: guarded($modes.enabled, ack: "ack.modeControls",

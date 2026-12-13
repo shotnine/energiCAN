@@ -140,12 +140,29 @@ final class Diagnostics: ObservableObject {
     }
 
     private func withISOTP(_ body: () async throws -> [DTC]) async {
-        running = true
         message = nil
         note = nil
         dtcs = []
+        do {
+            let result = try await request(body)
+            dtcs = result
+            message = note ?? (result.isEmpty ? "The bike reports no stored fault codes." : nil)
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    /// Pauses the stream, sets up ISO-TP to the diagnostic target, runs `body`, and puts the
+    /// monitor settings back. The dashboard stream restarts by itself afterwards.
+    private func request<T>(_ body: () async throws -> T) async throws -> T {
+        running = true
         defer { running = false }
         await elm.stopMonitor()
+        func restore() async {
+            _ = try? await elm.command("ATCEA")
+            _ = try? await elm.command("ATH1")
+            _ = try? await elm.command("ATCAF0")
+        }
         do {
             try await elm.expectOK("ATCAF1")   // let the adapter handle ISO-TP framing
             try await elm.expectOK("ATH0")
@@ -153,22 +170,44 @@ final class Diagnostics: ObservableObject {
             let cea = extendedAddress.trimmingCharacters(in: .whitespaces)
             if !cea.isEmpty { try await elm.expectOK("ATCEA \(cea)") }
             let result = try await body()
-            dtcs = result
-            message = note ?? (result.isEmpty ? "The bike reports no stored fault codes." : nil)
+            await restore()
+            return result
         } catch {
-            message = error.localizedDescription
+            await restore()
+            throw error
         }
-        // Restore monitor-friendly settings.
-        _ = try? await elm.command("ATCEA")
-        _ = try? await elm.command("ATH1")
-        _ = try? await elm.command("ATCAF0")
+    }
+
+    // MARK: - VIN
+
+    /// Asks the bike for its VIN: OBD-II Mode 09 PID 02 first, then UDS ReadDataByIdentifier F190.
+    /// Not yet tried on an Energica. Read-only.
+    func readVIN() async throws -> String {
+        try await request {
+            for (cmd, prefix) in [("0902", [UInt8(0x49), 0x02]), ("22F190", [0x62, 0xF1, 0x90])] {
+                let lines = (try? await elm.command(cmd, timeout: 4)) ?? []
+                if let vin = Self.vin(from: Self.payload(from: lines), after: prefix) { return vin }
+            }
+            throw Self.failure("The bike didn't send its VIN. Check the key is on, or type the VIN in.")
+        }
+    }
+
+    /// The 17 VIN characters after a reply's prefix (Mode 09 adds a count byte, 01, first).
+    nonisolated static func vin(from bytes: [UInt8], after prefix: [UInt8]) -> String? {
+        guard let i = find(prefix, in: bytes) else { return nil }
+        var rest = Array(bytes[(i + prefix.count)...])
+        if prefix.first == 0x49, rest.first == 0x01, rest.count >= 18 { rest.removeFirst() }
+        let text = String(decoding: rest.filter { (0x30...0x5A).contains($0) }, as: UTF8.self)
+        guard text.count >= 17 else { return nil }
+        let vin = String(text.prefix(17))
+        return vin.allSatisfy({ $0.isLetter || $0.isNumber }) ? vin : nil
     }
 
     // MARK: - Parsing helpers
 
     /// Joins ELM ISO-TP output into bytes. Handles "0: 59 02 ..." multi-frame lines
     /// and drops the leading length line.
-    static func payload(from lines: [String]) -> [UInt8] {
+    nonisolated static func payload(from lines: [String]) -> [UInt8] {
         var bytes: [UInt8] = []
         for raw in lines {
             var line = raw.replacingOccurrences(of: " ", with: "")
@@ -184,7 +223,7 @@ final class Diagnostics: ObservableObject {
         return bytes
     }
 
-    static func find(_ pattern: [UInt8], in bytes: [UInt8]) -> Int? {
+    nonisolated static func find(_ pattern: [UInt8], in bytes: [UInt8]) -> Int? {
         guard bytes.count >= pattern.count else { return nil }
         for i in 0...(bytes.count - pattern.count) where Array(bytes[i..<(i + pattern.count)]) == pattern {
             return i

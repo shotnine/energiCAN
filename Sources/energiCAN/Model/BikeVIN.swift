@@ -15,6 +15,8 @@ struct BikeVIN: Equatable {
         }
     }
 
+    /// The VIN as read, upper case.
+    let vin: String
     /// nil when the model letter isn't in the filing.
     let model: String?
     let year: Int?
@@ -26,6 +28,7 @@ struct BikeVIN: Equatable {
         guard vin.count == 17 else { throw Problem.length(vin.count) }
         guard vin.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) && !"IOQ".contains($0) }) else { throw Problem.characters }
         guard vin.hasPrefix("ZNN") else { throw Problem.notEnergica }
+        self.vin = vin
         let c = Array(vin)
         let m = Self.models[c[3]]
         model = m?.name

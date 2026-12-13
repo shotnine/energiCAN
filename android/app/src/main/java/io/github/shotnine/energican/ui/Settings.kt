@@ -56,6 +56,8 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
         "logs" -> { LogsScreen(model) { nav.pop() }; return }
         "abrp" -> { ABRPScreen(model) { nav.pop() }; return }
         "batterysize" -> { BatterySizeScreen(model, { nav.push("matchdash") }) { nav.pop() }; return }
+        "service" -> { ServiceHistoryScreen(model) { nav.pop() }; return }
+        "batterysize-read" -> { BatterySizeScreen(model, { nav.push("matchdash") }, autoRead = true) { nav.pop() }; return }
         "matchdash" -> { MatchDashScreen(model, { nav.push("soccheck") }, { nav.pop() }); return }
         "soccheck" -> { BatteryCheckScreen(model) { nav.pop() }; return }
         "notice" -> { Column { Bar("Safety notice", { nav.pop() }); RiskNotice() }; return }
@@ -177,9 +179,13 @@ fun SettingsScreen(model: AppModel, nav: Nav, activity: MainActivity) {
                 model.tickCount // refresh with new data
                 var socOffset by Prefs.int(io.github.shotnine.energican.model.SignalStore.SOC_OFFSET_KEY, 0)
                 val soc = model.signals.value(io.github.shotnine.energican.model.SignalRole.SOC)
-                ValueRow("Battery size", "%.1f kWh  ›".format(io.github.shotnine.energican.model.BatteryPack.capacityKWh)) { nav.push("batterysize") }
+                val bikeName by Prefs.string(io.github.shotnine.energican.model.BikeProfile.MODEL, "")
+                ValueRow("Your bike", (if (bikeName.isEmpty()) "" else "$bikeName · ") + "%.1f kWh  ›".format(io.github.shotnine.energican.model.BatteryPack.capacityKWh)) { nav.push("batterysize") }
                 StepperRow("Battery % correction", correctionLabel(socOffset) + (soc?.let { " · app shows ${f0(it)} %" } ?: ""),
                     { socOffset = maxOf(-10, socOffset - 1) }, { socOffset = minOf(10, socOffset + 1) })
+            }
+            Group(footer = "Optional: keep a record of services, repairs and software updates, and share it as text or a spreadsheet.") {
+                ValueRow("Service history", if (model.service.entries.isEmpty()) "›" else "${model.service.entries.size}  ›") { nav.push("service") }
             }
             Group("Ride modes (experimental)", if (whileMoving)
                 "⚠️ Changes while moving are on. A new ride mode or regen level changes how the bike accelerates and slows the moment it lands, and the app takes a second or two to send it. Only change modes when upright, steady and with the throttle settled, never mid-corner or while braking. You're responsible for using this safely."

@@ -74,17 +74,23 @@ struct RootView: View {
     @AppStorage("riskNoticeEveryLaunch") private var everyLaunch = true
     /// Shown once per app launch, every launch until the user turns that off on the notice.
     @State private var noticeDoneThisLaunch = false
+    @AppStorage(BikeProfile.setupKey) private var bikeSetup = ""
+    @State private var hadBike = BikeProfile.alreadySetUp
+    private var needsBike: Bool { bikeSetup.isEmpty && !hadBike }
 
     private var needsNotice: Bool { !noticeDoneThisLaunch && (!riskAccepted || everyLaunch) }
 
     var body: some View {
         tabs
-            .sheet(isPresented: Binding(get: { needsNotice || !unitsChosen }, set: { _ in })) {
+            .modifier(BikeSetupPrompt())
+            .sheet(isPresented: Binding(get: { needsNotice || !unitsChosen || needsBike }, set: { _ in })) {
                 Group {
                     if needsNotice {
                         RiskNotice { riskAccepted = true; noticeDoneThisLaunch = true }
-                    } else {
+                    } else if !unitsChosen {
                         UnitsWelcome { unitsChosen = true }
+                    } else {
+                        BikeWelcome { if bikeSetup.isEmpty { bikeSetup = "done" } }
                     }
                 }
                 .interactiveDismissDisabled()

@@ -27,6 +27,7 @@ class AppModel(context: Context) {
     val signals = SignalStore(context.applicationContext)
     val recorder = Recorder(context.applicationContext)
     val rides = RideTracker(context.applicationContext)
+    val service = ServiceLog(context.applicationContext)
     val diagnostics = Diagnostics(elm, frames)
     val charging = ChargeController(context.applicationContext, elm)
     val modes: ModeController

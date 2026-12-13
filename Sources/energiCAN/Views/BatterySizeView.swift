@@ -21,19 +21,41 @@ struct BatteryPack: Identifiable {
     var bikeEtaWh: Double { (ChargeController.defaultBikeEtaWh * kWh / Self.defaultKWh).rounded() }
 }
 
-/// Settings → Battery size: the pack's capacity, picked by bike or set by hand.
+/// Settings → Your bike: what the VIN says, and the pack's capacity, picked by bike or set by hand.
 struct BatterySizeView: View {
+    /// Reads the VIN from the bike as soon as the screen opens (first-connection setup).
+    var autoRead = false
+
     @EnvironmentObject var signals: SignalStore
+    @EnvironmentObject var diag: Diagnostics
+    @EnvironmentObject var transport: BLETransport
     @AppStorage(BatteryPack.key) private var capacity = BatteryPack.defaultKWh
     @AppStorage(ChargePlanner.chargeEnergyKey) private var chargeKWh = ChargePlanner.defaultChargeKWh
     @AppStorage(ChargeController.bikeEtaWhKey) private var bikeEtaWh = ChargeController.defaultBikeEtaWh
 
-    @AppStorage("bike.model") private var bikeModel = ""
-    @AppStorage("bike.year") private var bikeYear = 0
+    @AppStorage(BikeProfile.modelKey) private var bikeModel = ""
+    @AppStorage(BikeProfile.yearKey) private var bikeYear = 0
+    @AppStorage(BikeProfile.packKey) private var bikePack = 0.0
+    @AppStorage(BikeProfile.keepVINKey) private var keepVIN = false
+    @AppStorage(BikeProfile.vinKey) private var savedVIN = ""
+    @State private var autoReadDone = false
     @State private var vinText = ""
     @State private var found: BikeVIN?
     @State private var vinProblem: String?
     @State private var confirmPack: BatteryPack?
+    @State private var reading = false
+
+    private func readFromBike() async {
+        reading = true
+        defer { reading = false }
+        do {
+            vinText = try await diag.readVIN()
+            decode()
+        } catch {
+            found = nil
+            vinProblem = error.localizedDescription
+        }
+    }
 
     private func use(_ pack: BatteryPack) {
         capacity = pack.kWh
@@ -41,12 +63,12 @@ struct BatterySizeView: View {
         bikeEtaWh = pack.bikeEtaWh
     }
 
-    /// Only the model and year are kept; the VIN itself is cleared once it's been understood.
+    /// The model, year and pack are kept; the VIN itself only if the rider turned that on.
     private func decode() {
         do {
             let v = try BikeVIN(vinText)
             found = v; vinProblem = nil; vinText = ""
-            bikeModel = v.model ?? ""; bikeYear = v.year ?? 0
+            BikeProfile.remember(v)
         } catch {
             found = nil
             vinProblem = (error as? BikeVIN.Problem)?.text
@@ -62,10 +84,20 @@ struct BatterySizeView: View {
                     .submitLabel(.done).onSubmit(decode)
                 Button("Check", action: decode).disabled(vinText.isEmpty).buttonStyle(.borderless)
             }
-            if let vinProblem { Text(vinProblem).font(.footnote).foregroundStyle(.orange) }
-            if !bikeModel.isEmpty {
-                LabeledContent("Your bike", value: bikeModel + (bikeYear > 0 ? " · " + String(bikeYear) : ""))
+            Button {
+                Task { await readFromBike() }
+            } label: {
+                HStack {
+                    Label("Read from the bike", systemImage: "antenna.radiowaves.left.and.right")
+                    if reading { Spacer(); ProgressView() }
+                }
             }
+            .disabled(!transport.isReady || reading || diag.running)
+            if let vinProblem { Text(vinProblem).font(.footnote).foregroundStyle(.orange) }
+            Toggle("Keep the VIN in energiCAN", isOn: $keepVIN)
+                .onChange(of: keepVIN) { _, on in
+                    if !on { savedVIN = "" } else if let found { savedVIN = found.vin }
+                }
             if let found {
                 if let pack = BatteryPack.all.first(where: { $0.kWh == found.kWh }) {
                     if abs(pack.kWh - capacity) < 0.05 {
@@ -88,7 +120,29 @@ struct BatterySizeView: View {
         } header: {
             Text("Find it from your VIN")
         } footer: {
-            Text("The VIN is on the frame and in your registration papers. It stays on this phone: the app keeps only the model and year.")
+            Text("Read it from the bike over the dongle (key on), or type it: it's on the frame and in your registration papers. Reading pauses the live data for a few seconds. The app keeps the model, year and battery size; the VIN itself only if you turn on Keep the VIN, and then only on this phone.")
+        }
+    }
+
+    @ViewBuilder private var bikeSection: some View {
+        if !bikeModel.isEmpty || bikeYear > 0 || !savedVIN.isEmpty {
+            Section {
+                LabeledContent("Maker", value: "Energica (Italy)")
+                LabeledContent("Model", value: bikeModel.isEmpty ? "Not known" : bikeModel)
+                if bikeYear > 0 { LabeledContent("Model year", value: String(bikeYear)) }
+                if bikePack > 0 { LabeledContent("Battery on the spec sheet", value: String(format: "%.1f kWh", bikePack)) }
+                LabeledContent("Battery size the app uses", value: String(format: "%.1f kWh", capacity))
+                if !savedVIN.isEmpty {
+                    LabeledContent("VIN") { Text(savedVIN).font(.body.monospaced()).textSelection(.enabled) }
+                    Button("Forget the VIN", role: .destructive) { savedVIN = ""; keepVIN = false }
+                }
+            } header: {
+                Text("Your bike")
+            } footer: {
+                Text(bikePack > 0 && abs(bikePack - capacity) >= 0.05
+                     ? "The battery size the app uses differs from this model's spec sheet. Pick your bike below if that's a mistake."
+                     : "From the VIN: maker, model and year. Energica hasn't published what the other VIN characters mean, so options and equipment can't be read from it.")
+            }
         }
     }
 
@@ -104,6 +158,7 @@ struct BatterySizeView: View {
 
     var body: some View {
         Form {
+            bikeSection
             vinSection
             Section {
                 ForEach(BatteryPack.all) { pack in
@@ -145,7 +200,12 @@ struct BatterySizeView: View {
                 Text("Battery size doesn't change the battery %: the bike sends that itself. If it differs from the dash, match it here.")
             }
         }
-        .navigationTitle("Battery size")
+        .task {
+            guard autoRead, !autoReadDone else { return }
+            autoReadDone = true
+            await readFromBike()
+        }
+        .navigationTitle("Your bike")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

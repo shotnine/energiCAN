@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material3.Button
@@ -87,6 +88,8 @@ fun Root(model: AppModel, activity: MainActivity) {
             var riskAccepted by Prefs.bool("riskAccepted", false)
             val everyLaunch by Prefs.bool("riskNoticeEveryLaunch", true)
             var noticeDone by rememberSaveable { mutableStateOf(false) }
+            var bikeSetup by Prefs.string(io.github.shotnine.energican.model.BikeProfile.SETUP, "")
+            val hadBike = remember { io.github.shotnine.energican.model.BikeProfile.alreadySetUp }
             val needsNotice = !noticeDone && (!riskAccepted || everyLaunch)
 
             LaunchedEffect(model.keepScreenOn) { activity.setKeepScreenOn(model.keepScreenOn) }
@@ -96,6 +99,7 @@ fun Root(model: AppModel, activity: MainActivity) {
             when {
                 needsNotice -> RiskNotice(Modifier.fillMaxSize()) { riskAccepted = true; noticeDone = true }
                 !unitsChosen -> UnitsWelcome { unitsChosen = true }
+                bikeSetup.isEmpty() && !hadBike -> BikeWelcome(model) { if (bikeSetup.isEmpty()) bikeSetup = "done" }
                 !activity.permissionsGranted.value -> PermissionScreen(activity)
                 else -> Tabs(model, activity)
             }
@@ -152,6 +156,7 @@ private fun Tabs(model: AppModel, activity: MainActivity) {
         followPending = false
         model.charging.lastFollowed = session
     }
+    BikeSetupPrompt(model) { tabKey = AppTab.SETTINGS.key; navs.getValue(AppTab.SETTINGS).stack.apply { clear(); add("batterysize-read") } }
     BackHandler(enabled = nav.stack.isNotEmpty()) { nav.pop() }
     // A phone on its side: the Dash and Charge screens trade the title, tab and status bars for one slim bar.
     val slim = phoneLandscape() && (tab == AppTab.DASH || tab == AppTab.CHARGE) && nav.stack.isEmpty()
@@ -237,6 +242,51 @@ private fun UnitsWelcome(done: () -> Unit) {
         }
         Button(done, Modifier.fillMaxWidth().height(52.dp)) { Text("Continue", fontWeight = FontWeight.SemiBold) }
     }
+}
+
+/** First launch: how to fill in the bike, so battery size is right from the start. */
+@Composable
+private fun BikeWelcome(model: AppModel, done: () -> Unit) {
+    var setup by Prefs.string(io.github.shotnine.energican.model.BikeProfile.SETUP, "")
+    var manual by remember { mutableStateOf(false) }
+    if (manual) {
+        BatterySizeScreen(model, onMatchDash = null, backLabel = "Done") { setup = "done"; done() }
+        return
+    }
+    Column(Modifier.fillMaxSize().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically)) {
+        Icon(Icons.Default.TwoWheeler, null, tint = Palette.drive, modifier = Modifier.size(48.dp))
+        Text("Your bike", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text("energiCAN needs your bike's battery size for charge times, range and ABRP. It can read the VIN from the bike the first time you connect, or you can enter the details yourself.",
+            color = Palette.dim, textAlign = TextAlign.Center)
+        Button({ setup = "pending"; done() }, Modifier.fillMaxWidth().height(52.dp)) { Text("Read it from the bike when I connect", fontWeight = FontWeight.SemiBold) }
+        OutlinedButton({ manual = true }, Modifier.fillMaxWidth().height(52.dp)) { Text("Enter the details myself") }
+        TextButton({ setup = "done"; done() }) { Text("Skip for now", color = Palette.dim) }
+    }
+}
+
+/** When the bike first goes live after the rider chose "read it from the bike", offer to read the VIN. */
+@Composable
+private fun BikeSetupPrompt(model: AppModel, onRead: () -> Unit) {
+    var setup by Prefs.string(io.github.shotnine.energican.model.BikeProfile.SETUP, "")
+    var asked by rememberSaveable { mutableStateOf(false) }
+    var ask by remember { mutableStateOf(false) }
+    LaunchedEffect(model.dashboardStreaming, setup) {
+        if (setup == "pending" && !asked && model.dashboardStreaming && model.demo == null) { asked = true; ask = true }
+    }
+    if (!ask) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text("Set up your bike?") },
+        text = { Text("energiCAN can read the VIN from the bike to get the battery size, charge times and range right. Live data pauses for a few seconds.") },
+        confirmButton = { TextButton({ ask = false; setup = "done"; onRead() }) { Text("Read the VIN") } },
+        dismissButton = {
+            androidx.compose.foundation.layout.Row {
+                TextButton({ ask = false; setup = "done" }) { Text("Don't ask again") }
+                TextButton({ ask = false }) { Text("Not now") }
+            }
+        },
+    )
 }
 
 @Composable

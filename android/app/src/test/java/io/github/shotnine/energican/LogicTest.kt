@@ -210,4 +210,26 @@ class LogicTest {
         val f = ride(hold(60.0, 0.0), hold(30.0, 50.0))
         assertTrue("$f", f["left"]!! in 79.0..82.0)
     }
+
+    @Test fun readsVinFromObdAndUdsReplies() {
+        val vin = "ZNNRAAAA0NM000123"
+        val ascii = vin.map { "%02X".format(it.code) }
+        // Mode 09 PID 02, multi-frame as the ELM prints it with ATCAF1 and ATH0.
+        val obd = listOf("014", "0: 49 02 01 " + ascii.take(3).joinToString(" "), "1: " + ascii.subList(3, 10).joinToString(" "),
+            "2: " + ascii.subList(10, 17).joinToString(" "))
+        assertEquals(vin, Diagnostics.vin(Diagnostics.payload(obd), listOf(0x49, 0x02)))
+        val uds = listOf("014", "0: 62 F1 90 " + ascii.take(3).joinToString(" "), "1: " + ascii.drop(3).joinToString(" "))
+        assertEquals(vin, Diagnostics.vin(Diagnostics.payload(uds), listOf(0x62, 0xF1, 0x90)))
+        assertNull(Diagnostics.vin(Diagnostics.payload(listOf("NO DATA")), listOf(0x49, 0x02)))
+        assertNull(Diagnostics.vin(Diagnostics.payload(listOf("7F 22 31")), listOf(0x62, 0xF1, 0x90)))
+    }
+
+    @Test fun serviceHistoryExports() {
+        val t = utc(2026, 3, 14, 12, 0, 0)
+        val e = listOf(io.github.shotnine.energican.model.ServiceEntry(date = t, km = 16093.44, kind = "Tyres", by = "Dealer, Milan", notes = "Front \"Pilot\" tyre\nand valve"))
+        val csv = io.github.shotnine.energican.model.ServiceLog.csv(e, miles = true)
+        assertEquals("Date,Service,Odometer (mi),Done by,Notes\r\n2026-03-14,Tyres,10000,\"Dealer, Milan\",\"Front \"\"Pilot\"\" tyre\nand valve\"\r\n", csv)
+        val text = io.github.shotnine.energican.model.ServiceLog.text(e, io.github.shotnine.energican.model.ServiceLog.Bike("Eva Ribelle", 2022, ""), miles = false)
+        assertTrue(text, text.startsWith("Service history: Energica Eva Ribelle 2022\n\n2026-03-14 · Tyres · 16093 km\nBy: Dealer, Milan"))
+    }
 }

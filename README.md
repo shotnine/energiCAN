@@ -43,7 +43,8 @@ ELM327-compatible adapter) and works fully offline.
 - Signal map import/export (`signals.json`) with a starter map for Energica
 - Bike clock sync, ride history, AT terminal
 - Fault codes: read-only, explained in plain words, with an offline lookup of 153 Energica codes
-- Battery size from your bike's VIN (typed in; only the model and year are kept)
+- Service history (optional, Settings): record services, repairs and software updates with date, odometer and notes; share as text or a CSV spreadsheet
+- Your bike: on first launch, choose to read the VIN from the bike when you first connect, or enter the details yourself, so the battery size is right. Settings → Your bike shows the model, year and battery; the VIN itself is kept only if you turn that on
 - km/mi and °C/°F (tap a reading to switch), first-launch unit choice
 - **Siri** (iPhone, TestFlight build only): "Set the bike to Eco mode", "Set the bike regen to High", "Charge the bike to 80 percent", "Set the bike charging rate" ("energiCAN" works in place of "the bike", and any action can be a shortcut with your own name); same opt-ins and limits as the buttons
 - **Demo mode**: a simulated bike, so you can explore everything without a dongle. Ride it with a virtual throttle and brake (power, consumption and range respond), tap beside the speed to work the turn signals, and drag the 3D bike to lean and pitch it
