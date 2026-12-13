@@ -64,7 +64,7 @@ private struct ActiveRideCard: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text(Units.speed(rides.currentSpeedKmh, miles: useMiles))
+            Text(Units.speed(rides.liveSpeedKmh, miles: useMiles))
                 .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
             Grid(horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow {
@@ -121,7 +121,7 @@ private struct RideDetail: View {
             LabeledContent("Started", value: ride.start.formatted(date: .abbreviated, time: .shortened))
             LabeledContent("Duration", value: Duration.seconds(ride.duration).formatted(.time(pattern: .hourMinuteSecond)))
             LabeledContent("Distance", value: Units.distance(ride.distanceKm, miles: useMiles))
-            LabeledContent("Average moving speed", value: Units.speed(ride.avgMovingSpeedKmh, miles: useMiles))
+            LabeledContent("Average moving speed", value: ride.plausibleAvgMovingSpeedKmh.map { Units.speed($0, miles: useMiles) } ?? "–")
             LabeledContent("Top speed", value: Units.speed(ride.maxSpeedKmh, miles: useMiles))
             if let e = ride.energyKWh { LabeledContent("Net energy", value: String(format: "%.2f kWh", e)) }
             if let r = ride.regenKWh { LabeledContent("Regenerated", value: String(format: "%.2f kWh", r)) }

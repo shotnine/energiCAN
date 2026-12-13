@@ -744,6 +744,7 @@ private struct RideDash: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var signals: SignalStore
     @EnvironmentObject var rides: RideTracker
+    @EnvironmentObject var charging: ChargeController
     @AppStorage("useMiles") private var useMiles = false
     @AppStorage("ride.showStand") private var showStand = true
     @AppStorage("ride.showParkAssist") private var showParkAssist = true
@@ -1123,8 +1124,21 @@ private struct RideDash: View {
     }
 
     @ViewBuilder
+    /// A charge cable is in (or a charge session is running). The ride-state frames aren't read
+    /// while charging, and the bike changes them on plug-in, so the ride screen says so instead.
+    private var pluggedIn: Bool {
+        let s = charging.state
+        return s.session == .ac || s.session == .dc
+    }
+
     private var indicatorBlock: some View {
         VStack(spacing: 0) {
+            if pluggedIn {
+                let s = charging.state
+                indicator(s.session == .dc ? "PLUGGED IN · DC CHARGING" : "PLUGGED IN · AC CHARGING",
+                          icon: "powerplug.fill", color: Palette.drive, since: Date().timeIntervalSince1970, age: false)
+                    .accessibilityLabel("Charge cable plugged in")
+            } else {
                 if showParkAssist && model.parkAssist != .off {
                     let rev = model.parkAssist == .reverse
                     indicator(rev ? "REVERSE" : "CREEP FORWARD",
@@ -1140,6 +1154,7 @@ private struct RideDash: View {
                     indicator("KICKSTAND DOWN", icon: "exclamationmark.triangle.fill",
                               color: .orange, since: model.standTime)
                 }
+            }
         }
     }
 
@@ -1227,9 +1242,9 @@ private struct RideDash: View {
 
     private func powerReadout(power: Double?) -> some View {
         Readout(value: power.map { String(format: "%.0f", abs($0)) } ?? "–",
-                unit: (power ?? 0) < -0.5 ? "kW regen" : "kW",
+                unit: pluggedIn && (power ?? 0) < 0 ? "kW charging" : (power ?? 0) < -0.5 ? "kW regen" : "kW",
                 size: 44,
-                color: colour(forDraw: power))
+                color: pluggedIn ? Palette.drive : colour(forDraw: power))
     }
 
     private func consumptionReadout(power: Double?) -> some View {
@@ -1241,11 +1256,11 @@ private struct RideDash: View {
     }
 
     /// A status pill, with an optional "(2 s)" showing how fresh the reading is.
-    private func indicator(_ text: String, icon: String, color: Color, since: TimeInterval) -> some View {
+    private func indicator(_ text: String, icon: String, color: Color, since: TimeInterval, age showsAge: Bool = true) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
             Text(text)
-            if showAge {
+            if showAge && showsAge {
                 let age = max(0, Date().timeIntervalSince1970 - since)
                 Text(age < 60 ? "(\(Int(age)) s)" : "(\(Int(age / 60)) min)")
                     .font(.caption.weight(.semibold).monospacedDigit())
@@ -1784,7 +1799,14 @@ private struct ChargeDash: View {
                          value: power.map { String(format: "%.2f kW", $0) } ?? "–", color: Palette.drive) {
                         powerSource = powerSource == "battery" ? "charger" : powerSource == "charger" ? "wall" : "battery"
                     }
-                    Stat(title: "Current", value: signals.value(for: .packCurrent).map { String(format: "%.1f A", abs($0)) } ?? "–")
+                    // The current follows the power choice: into the pack (DC, lower than the wall
+                    // setting: 6 A from the wall is ~4.3 A at ~300 V), charger output, or from the wall.
+                    let amps: Double? = powerSource == "charger" ? signals.value(named: "Charger DC current")
+                        : powerSource == "wall" ? s.mainsA : signals.value(for: .packCurrent).map { abs($0) }
+                    Stat(title: powerSource == "charger" ? "Charger A" : powerSource == "wall" ? "Wall A" : "Into battery",
+                         value: amps.map { String(format: "%.1f A", $0) } ?? "–") {
+                        powerSource = powerSource == "battery" ? "charger" : powerSource == "charger" ? "wall" : "battery"
+                    }
                     Stat(title: "Pack", value: signals.value(for: .packVoltage).map { String(format: "%.0f V", $0) } ?? "–")
                 }
             }

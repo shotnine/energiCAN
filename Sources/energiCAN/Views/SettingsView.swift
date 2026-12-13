@@ -87,6 +87,7 @@ struct SettingsView: View {
     @AppStorage(ScreenOrientation.key) private var orientation = "portrait"
     @AppStorage("landscape.columns") private var landscapeColumns = 2
     @AppStorage(SignalStore.socOffsetKey) private var socOffset = 0
+    @AppStorage(SignalStore.socReserveKey) private var socReserve = 0
     @AppStorage(BatteryPack.key) private var capacityKWh = BatteryPack.defaultKWh
     @AppStorage(BikeProfile.modelKey) private var bikeModel = ""
     @AppStorage("autoChargeView") private var autoChargeView = true
@@ -159,10 +160,16 @@ struct SettingsView: View {
                             LiveSOCText()
                         }
                     }
+                    Stepper(value: $socReserve, in: 0...10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Hidden reserve: \(socReserve == 0 ? "Off" : "\(socReserve) %")")
+                            Text("Experimental").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
                 } header: {
                     Text("Battery")
                 } footer: {
-                    Text("If the app's battery % differs from your dash, press − or + until it matches, or tap the battery on the Dash or Charge screen. Battery size is used for charge times, ABRP and range.")
+                    Text("If the app's battery % differs from your dash, press − or + until it matches, or tap the battery on the Dash or Charge screen. Battery size is used for charge times, ABRP and range.\n\nHidden reserve (experimental): try this if the gap to your dash grows as the battery empties (for example 1 % apart when full, 3 % at 40 %). Some bikes seem to keep the bottom few percent out of the dash's number; 5 % fits the readings we have. Set it first, then use the correction above for any gap that's left.")
                 }
                 Section {
                     NavigationLink("Service history") { ServiceHistoryView() }

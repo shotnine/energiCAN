@@ -41,7 +41,7 @@ struct ABRPView: View {
             Section {
                 Toggle("Include phone location", isOn: $sendGPS)
                 Toggle("Send demo data too", isOn: $sendDemo)
-                Toggle("Send corrected battery % (\(socOffset > 0 ? "+" : "")\(socOffset) %)", isOn: $adjustedSOC)
+                Toggle("Send corrected battery % (\(SignalStore.correctionLabel))", isOn: $adjustedSOC)
                 TextField("ABRP car model code (optional)", text: $carModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

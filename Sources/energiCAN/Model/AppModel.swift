@@ -292,7 +292,7 @@ final class AppModel: ObservableObject {
             if p > peakPowerKW { peakPowerKW = p }
             if -p > peakRegenKW { peakRegenKW = -p }
         }
-        rides.tick(powerKW: currentPowerKW, soc: signals.value(for: .soc))
+        rides.tick(powerKW: currentPowerKW, soc: signals.value(for: .soc), bikeSpeedKmh: bikeSpeedKmh)
         if needsLockCheck, (currentSpeedKmh ?? 0) > 3 { needsLockCheck = false }
         let b = blinker
         var toggled = false
@@ -414,6 +414,21 @@ final class AppModel: ObservableObject {
 
     /// Whether the speed comes from 0x104 (read with the turn signals) rather than 0x0A0.
     var speedFromDash: Bool { speedSource == "dash" || speedSource == "gps" }
+
+    /// The bike's own speed (no GPS), only while it's fresh: for ride top speed and moving time.
+    /// Follows the chosen wheel source; "dash" and "gps" both use the speedometer value.
+    var bikeSpeedKmh: Double? {
+        let dash = signals.freshValue(for: .dashSpeed, maxAge: 3), rear = signals.freshValue(for: .speed, maxAge: 3)
+        switch speedSource {
+        case "wheel": return rear ?? dash
+        case "front":
+            let front = signals.signals.first { $0.name == "Speed (front wheel)" }
+                .flatMap { d in signals.readings[d.id] }
+                .flatMap { r in Date().timeIntervalSince1970 - r.time <= 3 ? r.value : nil }
+            return front ?? rear ?? dash
+        default: return dash ?? rear
+        }
+    }
 
     var currentSpeedKmh: Double? {
         let dash = signals.value(for: .dashSpeed), rear = signals.value(for: .speed)

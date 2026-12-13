@@ -5,6 +5,7 @@ import SwiftUI
 struct MatchDashView: View {
     @EnvironmentObject var signals: SignalStore
     @AppStorage(SignalStore.socOffsetKey) private var offset = 0
+    @AppStorage(SignalStore.socReserveKey) private var reserve = 0
 
     static func label(_ v: Int) -> String { v == 0 ? "None" : v > 0 ? "+\(v) %" : "\(v) %" }
 
@@ -38,6 +39,7 @@ struct MatchDashView: View {
             Section {
                 if let raw { LabeledContent("Battery sends", value: "\(raw) %") }
                 LabeledContent("Correction", value: Self.label(offset))
+                if reserve > 0 { LabeledContent("Hidden reserve (experimental)", value: "\(reserve) %") }
                 if offset != 0 { Button("Remove correction") { offset = 0 } }
                 if abs(offset) == 10 {
                     Text("10 % is the most the app can correct.").font(.footnote).foregroundStyle(.orange)

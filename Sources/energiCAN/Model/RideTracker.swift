@@ -15,6 +15,13 @@ struct Ride: Codable, Identifiable, Hashable {
 
     var duration: TimeInterval { end.timeIntervalSince(start) }
     var avgMovingSpeedKmh: Double { movingSeconds > 0 ? distanceKm / (movingSeconds / 3600) : 0 }
+    /// nil when the saved numbers can't be right (rides recorded before 1.0.30 could count almost
+    /// no moving time when GPS gave no speed, which made the average absurd).
+    var plausibleAvgMovingSpeedKmh: Double? {
+        let v = avgMovingSpeedKmh
+        guard movingSeconds >= 30, v > 0, v < 300, maxSpeedKmh <= 0 || v <= maxSpeedKmh * 1.1 else { return nil }
+        return v
+    }
     var whPerKm: Double? {
         guard let e = energyKWh, distanceKm > 0.1 else { return nil }
         return e * 1000 / distanceKm
@@ -30,7 +37,10 @@ struct Ride: Codable, Identifiable, Hashable {
 final class RideTracker: NSObject, ObservableObject {
     @Published private(set) var active: Ride?
     @Published private(set) var history: [Ride] = []
+    /// GPS speed (km/h), for the GPS speed source.
     @Published private(set) var currentSpeedKmh: Double = 0
+    /// What the active ride card shows: the bike's speed when known, else GPS.
+    @Published private(set) var liveSpeedKmh: Double = 0
     @Published private(set) var authorization: CLAuthorizationStatus = .notDetermined
 
     private let manager = CLLocationManager()
@@ -39,6 +49,11 @@ final class RideTracker: NSObject, ObservableObject {
     private(set) var lastFix: CLLocation?
     private var locationForABRP = false
     private var lastEnergyTick: TimeInterval?
+    private var lastSpeedTick: TimeInterval?
+    /// When the bike last gave a speed. While it does, it alone sets top speed and moving time;
+    /// GPS fills in only when the bike's speed isn't coming through.
+    private var bikeSpeedTime: TimeInterval = 0
+    private var bikeSpeedRecent: Bool { Date().timeIntervalSince1970 - bikeSpeedTime < 5 }
 
     private static var fileURL: URL { URL.documentsDirectory.appending(path: "rides.json") }
 
@@ -64,6 +79,8 @@ final class RideTracker: NSObject, ObservableObject {
                       maxSpeedKmh: 0, energyKWh: nil, regenKWh: nil, socStart: soc, socEnd: soc)
         lastLocation = nil
         lastEnergyTick = nil
+        lastSpeedTick = nil
+        bikeSpeedTime = 0
         updateBackgroundPolicy()
         manager.startUpdatingLocation()
     }
@@ -76,6 +93,7 @@ final class RideTracker: NSObject, ObservableObject {
         history.insert(ride, at: 0)
         active = nil
         currentSpeedKmh = 0
+        liveSpeedKmh = 0
         updateBackgroundPolicy()
         save()
     }
@@ -106,9 +124,22 @@ final class RideTracker: NSObject, ObservableObject {
 
     /// Called by the refresh timer with the latest decoded values.
     /// powerKW: positive = drawing from battery, negative = regen.
-    func tick(powerKW: Double?, soc: Double?) {
+    func tick(powerKW: Double?, soc: Double?, bikeSpeedKmh: Double? = nil) {
         guard var ride = active else { return }
         let now = Date().timeIntervalSince1970
+        if let v = bikeSpeedKmh {
+            if let last = lastSpeedTick, bikeSpeedRecent {
+                let dt = now - last
+                if dt > 0, dt < 5, v > 3 { ride.movingSeconds += dt }   // skip gaps (reconnects, background)
+            }
+            if v < 400 { ride.maxSpeedKmh = max(ride.maxSpeedKmh, v) }
+            bikeSpeedTime = now
+            lastSpeedTick = now
+            liveSpeedKmh = v
+        } else {
+            lastSpeedTick = nil
+            if !bikeSpeedRecent { liveSpeedKmh = currentSpeedKmh }
+        }
         if let p = powerKW, let last = lastEnergyTick {
             let dtH = (now - last) / 3600
             if dtH > 0, dtH < 0.01 {   // skip gaps (e.g. dongle reconnect)
@@ -133,17 +164,28 @@ final class RideTracker: NSObject, ObservableObject {
         guard loc.horizontalAccuracy >= 0, loc.horizontalAccuracy < 30 else { return }
         lastFix = loc
         guard var ride = active else { return }
-        let speed = max(0, loc.speed) * 3.6
-        currentSpeedKmh = speed
+        // iOS reports speed -1 when it has none (often, it turns out): then use distance ÷ time.
+        // A reported speed counts only when its accuracy is known and within 3 m/s.
+        let reported = loc.speed >= 0 && loc.speedAccuracy >= 0 && loc.speedAccuracy < 3 ? loc.speed : nil
+        var derived: Double?
         if let last = lastLocation {
             let d = loc.distance(from: last)
             let dt = loc.timestamp.timeIntervalSince(last.timestamp)
             if dt > 0, d / dt < 90 {           // reject GPS jumps (> 324 km/h)
                 ride.distanceKm += d / 1000
-                if speed > 3 { ride.movingSeconds += dt }
+                if dt <= 10 { derived = d / dt }
+                // GPS moving time only without the bike's speed. Fixes come every 5 m of travel,
+                // so a long gap means the bike was stopped: count at most 10 s of it.
+                let ms = (reported ?? derived ?? 0) * 3.6
+                if !bikeSpeedRecent, ms > 3 { ride.movingSeconds += min(dt, 10) }
             }
         }
-        ride.maxSpeedKmh = max(ride.maxSpeedKmh, speed)
+        let speed = (reported ?? derived ?? 0) * 3.6
+        currentSpeedKmh = speed
+        if !bikeSpeedRecent {
+            liveSpeedKmh = speed
+            if reported != nil { ride.maxSpeedKmh = max(ride.maxSpeedKmh, speed) }
+        }
         lastLocation = loc
         active = ride
     }

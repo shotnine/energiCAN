@@ -230,6 +230,13 @@ final class SignalStore: ObservableObject {
         return role == .soc ? Self.adjustedSOC(v) : v
     }
 
+    /// The value only if it arrived within the last `maxAge` seconds (nil when stale or missing).
+    func freshValue(for role: SignalRole, maxAge: TimeInterval) -> Double? {
+        guard let def = signals.first(where: { $0.role == role }), let r = readings[def.id],
+              Date().timeIntervalSince1970 - r.time <= maxAge else { return nil }
+        return role == .soc ? Self.adjustedSOC(r.value) : r.value
+    }
+
     func rawValue(for role: SignalRole) -> Double? {
         guard let def = signals.first(where: { $0.role == role }) else { return nil }
         return readings[def.id]?.value
@@ -238,7 +245,24 @@ final class SignalStore: ObservableObject {
     /// Settings → Battery %: added to the BMS state of charge (whole %, may be negative).
     static let socOffsetKey = "soc.offset"
     static var socOffset: Double { Double(UserDefaults.standard.integer(forKey: socOffsetKey)) }
-    static func adjustedSOC(_ raw: Double) -> Double { min(max(raw + socOffset, 0), 100) }
+    /// Experimental: a bottom reserve (whole %, 0 = off) the dash seems to hide. The dash then reads
+    /// (BMS − reserve) ÷ (100 − reserve) × 100, so the gap grows as the battery empties. One tester's
+    /// readings (BMS → dash: 84 → 83, 85 → 84, 43 → 40) fit 5 %. Applied before the fixed correction.
+    static let socReserveKey = "soc.reserve"
+    static var socReserve: Double { Double(min(max(UserDefaults.standard.integer(forKey: socReserveKey), 0), 10)) }
+    static func adjustedSOC(_ raw: Double) -> Double {
+        let r = socReserve
+        let scaled = r > 0 ? (raw - r) / (100 - r) * 100 : raw
+        return min(max(scaled + socOffset, 0), 100)
+    }
+    /// Short text for the corrections in use ("None", "+2 %", "reserve 5 %", "reserve 5 % −1 %").
+    static var correctionLabel: String {
+        let o = Int(socOffset), r = Int(socReserve)
+        let off = o == 0 ? nil : o > 0 ? "+\(o) %" : "\(o) %"
+        let res = r == 0 ? nil : "reserve \(r) %"
+        let parts = [res, off].compactMap { $0 }
+        return parts.isEmpty ? "None" : parts.joined(separator: ", ")
+    }
 
     func value(named name: String) -> Double? {
         guard let def = signals.first(where: { $0.name == name }) else { return nil }

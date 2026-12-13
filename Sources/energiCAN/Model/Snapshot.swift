@@ -80,6 +80,7 @@ extension AppModel {
             ("SOC", f(signals.value(for: .soc), 1), "%"),
             ("SOC from the BMS (0x200, before offset)", f(signals.rawValue(for: .soc), 0), "%"),
             ("SOC offset setting", String(Int(SignalStore.socOffset)), "%"),
+            ("SOC reserve setting", String(Int(SignalStore.socReserve)), "%"),
             ("AC setpoint committed (0x10A)", f(s.acCommittedA, 1), "A"),
             ("AC selected (0x121)", s.acSelectedA.map(String.init) ?? "", "A"),
             ("AC ceiling (0x121)", s.acCeilingA.map(String.init) ?? "", "A"),
