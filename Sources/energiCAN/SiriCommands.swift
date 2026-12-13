@@ -1,7 +1,7 @@
 import AppIntents
 import Foundation
 
-// Siri and Shortcuts: charging current, balance goal, ride mode, regen.
+// Siri and Shortcuts: charging current, charge limit, ride mode, regen.
 // Everything goes through the same controllers as the buttons, so the same switches in Settings,
 // limits, stopped-only rule, acknowledgement checks and audit log apply.
 //
@@ -127,30 +127,56 @@ struct SetChargeCurrentIntent: AppIntent {
     }
 }
 
-struct SetBalanceGoalIntent: AppIntent {
-    static let title: LocalizedStringResource = "Set Balance Goal"
-    static let description: IntentDescription = "Sets the cell spread goal in millivolts. energiCAN tells you when the cells are balanced to it."
+/// Charge limits Siri can hear inside a phrase ("charge the bike to 80 percent"): 50 to 100 % in 5s,
+/// the same steps as the app's own control.
+enum SiriChargeLimit: String, AppEnum {
+    case p50, p55, p60, p65, p70, p75, p80, p85, p90, p95, p100
 
-    @Parameter(title: "Millivolts", requestValueDialog: "Balance to how many millivolts?")
-    var millivolts: Int
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Charge limit"
+    static let caseDisplayRepresentations: [SiriChargeLimit: DisplayRepresentation] = [
+        .p50: DisplayRepresentation(title: "50 percent", synonyms: ["50", "50 %"]),
+        .p55: DisplayRepresentation(title: "55 percent", synonyms: ["55", "55 %"]),
+        .p60: DisplayRepresentation(title: "60 percent", synonyms: ["60", "60 %"]),
+        .p65: DisplayRepresentation(title: "65 percent", synonyms: ["65", "65 %"]),
+        .p70: DisplayRepresentation(title: "70 percent", synonyms: ["70", "70 %"]),
+        .p75: DisplayRepresentation(title: "75 percent", synonyms: ["75", "75 %"]),
+        .p80: DisplayRepresentation(title: "80 percent", synonyms: ["80", "80 %"]),
+        .p85: DisplayRepresentation(title: "85 percent", synonyms: ["85", "85 %"]),
+        .p90: DisplayRepresentation(title: "90 percent", synonyms: ["90", "90 %"]),
+        .p95: DisplayRepresentation(title: "95 percent", synonyms: ["95", "95 %"]),
+        .p100: DisplayRepresentation(title: "100 percent", synonyms: ["100", "100 %", "full"]),
+    ]
 
-    static var parameterSummary: some ParameterSummary { Summary("Balance to \(\.$millivolts) millivolts") }
+    var percent: Int { Int(rawValue.dropFirst())! }
+}
+
+struct SetChargeLimitIntent: AppIntent {
+    static let title: LocalizedStringResource = "Set Charge Limit"
+    static let description: IntentDescription = "Sets the percentage the bike stops charging at. Needs charging controls turned on in Settings, and the bike parked or charging."
+
+    @Parameter(title: "Charge limit", requestValueDialog: "Charge to what percent?")
+    var limit: SiriChargeLimit
+
+    static var parameterSummary: some ParameterSummary { Summary("Charge to \(\.$limit)") }
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
-        let range = ChargeController.BalancePlan.goalRange
-        guard range.contains(millivolts) else {
-            throw SiriError("Pick \(range.lowerBound) to \(range.upperBound) millivolts.")
+        let model = AppModel.shared, charging = model.charging
+        guard charging.controlsAvailable else { throw SiriError("Turn on charging controls in energiCAN's settings first.") }
+        func plugged() -> Bool { charging.state.session == .ac || charging.state.session == .dc }
+        try await SiriCommands.waitForBike(model) { plugged() || model.currentSpeedKmh != nil }
+        guard !charging.busy else { throw SiriError("Busy with another command. Try again.") }
+        let pct = limit.percent
+        let parked = model.currentSpeedKmh.map { $0 < 1 } ?? false
+        guard await charging.setSocLimit(pct, stationary: parked) else {
+            throw SiriError(charging.status ?? "The charge limit wasn't confirmed. Check the dash.")
         }
-        let charging = AppModel.shared.charging
-        charging.setGoal(mv: millivolts)
-        CounterStore.askNotificationPermission()
-        let stops = charging.plan.stopAtGoal && charging.controlsAvailable
-        return .result(dialog: "\(stops ? "I'll stop charging" : "I'll tell you") when the cells are within \(millivolts) millivolts.")
+        return .result(dialog: "The bike will charge to \(pct) percent.")
     }
 }
 
 struct EnergiCANShortcuts: AppShortcutsProvider {
-    // Siri only accepts listed choices inside a phrase, so for numbers it asks a follow-up question.
+    // Siri only accepts listed choices inside a phrase, so for amps it asks a follow-up question.
+    // Every phrase must hold the app's name; Info.plist adds "the bike" and "bike" as other names.
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: SetRideModeIntent(), phrases: [
             "Set \(.applicationName) to \(\.$mode) mode",
@@ -169,10 +195,11 @@ struct EnergiCANShortcuts: AppShortcutsProvider {
             "Set charging rate in \(.applicationName)",
             "Change charging rate in \(.applicationName)",
         ], shortTitle: "Charging Rate", systemImageName: "bolt.fill")
-        AppShortcut(intent: SetBalanceGoalIntent(), phrases: [
-            "Set \(.applicationName) balance goal",
-            "Set balance goal in \(.applicationName)",
-            "Balance cells in \(.applicationName)",
-        ], shortTitle: "Balance Goal", systemImageName: "scope")
+        AppShortcut(intent: SetChargeLimitIntent(), phrases: [
+            "Charge \(.applicationName) to \(\.$limit)",
+            "Set \(.applicationName) charge limit to \(\.$limit)",
+            "Set charge limit to \(\.$limit) in \(.applicationName)",
+            "Set \(.applicationName) charge limit",
+        ], shortTitle: "Charge Limit", systemImageName: "battery.75percent")
     }
 }

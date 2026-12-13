@@ -68,10 +68,13 @@ final class FrameStore: ObservableObject {
             countsAtLastTick[id] = e.count
         }
         let inst = Double(pendingTotal - totalAtLastTick) / dt
-        framesPerSecond = framesPerSecond * 0.7 + inst * 0.3
+        // Assign only on a change: each assignment redraws every view watching the frame counts.
+        var fps = framesPerSecond * 0.7 + inst * 0.3
+        if fps < 0.5 && inst == 0 { fps = 0 }
+        if fps != framesPerSecond { framesPerSecond = fps }
         totalAtLastTick = pendingTotal
         lastTick = now
-        totalFrames = pendingTotal
+        if totalFrames != pendingTotal { totalFrames = pendingTotal }
         guard lists else { return }
         let sorted = table.values.sorted { $0.id < $1.id }
         if sorted != entries { entries = sorted }

@@ -2,7 +2,7 @@ import Foundation
 
 /// Trip figures the app keeps itself from the odometer, power and charge state, the way
 /// the dash does (the dash's own counters aren't broadcast). Distances in km.
-struct TripStats: Codable {
+struct TripStats: Codable, Equatable {
     var tripStartKm: Double?
     var tripEnergyWh: Double = 0
     var lastChargeKm: Double?

@@ -1,13 +1,14 @@
 import SwiftUI
+import AppIntents
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject var modes: ModeController
     @EnvironmentObject var transport: BLETransport
-    @EnvironmentObject var elm: ELM327
-    @EnvironmentObject var signals: SignalStore
     @EnvironmentObject var charging: ChargeController
-    @EnvironmentObject var model: AppModel
+    /// Not observed: AppModel and SignalStore change with every refresh from the bike, which made
+    /// this whole list redraw (and scrolling stutter). The few live rows below observe them instead.
+    private var model: AppModel { .shared }
     @AppStorage("useMiles") private var useMiles = false
     @AppStorage("useFahrenheit") private var useFahrenheitSetting = false
     @AppStorage("autoGoLive") private var autoGoLive = true
@@ -154,9 +155,7 @@ struct SettingsView: View {
                     Stepper(value: $socOffset, in: -10...10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Battery % correction: \(MatchDashView.label(socOffset))")
-                            if let soc = signals.value(for: .soc) {
-                                Text("App shows \(Int(soc.rounded())) %").font(.footnote).foregroundStyle(.secondary)
-                            }
+                            LiveSOCText()
                         }
                     }
                 } header: {
@@ -198,7 +197,7 @@ struct SettingsView: View {
                     NavigationLink {
                         SignalsListView()
                     } label: {
-                        LabeledContent("Signal map", value: "\(signals.signals.count)")
+                        SignalCountRow()
                     }
                     NavigationLink("Recorded logs") { LogsView() }
                     Toggle("Log highest cell spread", isOn: $spreadMax)
@@ -339,10 +338,11 @@ struct SettingsView: View {
                 }
                 Section {
                     if SiriCommands.supported {
-                        Text("\"Set energiCAN to Eco mode\"")
-                        Text("\"Set energiCAN regen to High\"")
-                        Text("\"Set energiCAN charging rate\"")
-                        Text("\"Set energiCAN balance goal\"")
+                        Text("\"Set the bike to Eco mode\"")
+                        Text("\"Set the bike regen to High\"")
+                        Text("\"Charge the bike to 80 percent\"")
+                        Text("\"Set the bike charging rate\"")
+                        ShortcutsLink()
                     } else {
                         Text("Not available in this build").foregroundStyle(.secondary)
                     }
@@ -350,7 +350,7 @@ struct SettingsView: View {
                     Text("Siri")
                 } footer: {
                     Text(SiriCommands.supported
-                         ? "Siri asks for the amps or millivolts. If it mishears the name, say \"Energy Can\". The same rules apply as for the buttons: the controls must be turned on, the app must be live with the bike, and modes only change while stopped unless you allow it."
+                         ? "\"the bike\" can also be \"bike\", \"energiCAN\" or \"Energy Can\". Siri asks for the amps; charge limits go from 50 to 100 % in steps of 5. For your own words, tap the Shortcuts button, make a shortcut from one of these actions and give it any name: saying the name runs it. The same rules apply as for the buttons: the controls must be turned on, the app must be live with the bike, and modes only change while stopped unless you allow it."
                          : "Siri commands only work in the TestFlight version: sideloaded builds can't register them with iOS.")
                 }
                 Section {
@@ -434,17 +434,7 @@ struct SettingsView: View {
                     .onChange(of: liveActivity) { _, on in if !on { model.liveActivity.end() } }
                 }
                 Section {
-                    if let demo = model.demo {
-                        LabeledContent("Running", value: demo.label)
-                        Button("End demo", role: .destructive) { model.stopDemo() }
-                    }
-                    ForEach(DemoBus.Scenario.allCases) { sc in
-                        Button {
-                            Task { await model.startDemo(sc) }
-                        } label: {
-                            Label("Demo: \(sc.label)", systemImage: model.demo == sc ? "checkmark.circle.fill" : "play.circle")
-                        }
-                    }
+                    DemoRows()
                 } header: {
                     Text("Demo mode")
                 } footer: {
@@ -456,7 +446,7 @@ struct SettingsView: View {
                     } label: {
                         Label("Set bike clock to phone time", systemImage: "clock.arrow.2.circlepath")
                     }
-                    .disabled(!(transport.isReady || model.demo != nil) || charging.busy)
+                    .disabled(!(transport.isReady || charging.demoMode) || charging.busy)
                     Picker("Time sent", selection: $clockLocal) {
                         Text("UTC (Energica's way)").tag(false)
                         Text("Local time").tag(true)
@@ -476,9 +466,7 @@ struct SettingsView: View {
                 }
                 Section("Dongle") {
                     LabeledContent("Status", value: transport.isReady ? "Connected" : "Not connected")
-                    if !elm.adapterInfo.isEmpty {
-                        LabeledContent("Adapter", value: elm.adapterInfo)
-                    }
+                    AdapterRow()
                     if transport.hasRememberedDevice {
                         Button("Forget dongle", role: .destructive) { transport.forgetDevice() }
                     }
@@ -768,5 +756,45 @@ struct RideLayoutEditor: View {
             return signals.signals.first { $0.id == u }?.name ?? "Signal"
         }
         return RideLayout.name(id)
+    }
+}
+
+// MARK: - Live rows: small views that observe the busy models, so the rest of Settings doesn't
+
+private struct LiveSOCText: View {
+    @EnvironmentObject var signals: SignalStore
+    var body: some View {
+        if let soc = signals.value(for: .soc) {
+            Text("App shows \(Int(soc.rounded())) %").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct SignalCountRow: View {
+    @EnvironmentObject var signals: SignalStore
+    var body: some View { LabeledContent("Signal map", value: "\(signals.signals.count)") }
+}
+
+private struct AdapterRow: View {
+    @EnvironmentObject var elm: ELM327
+    var body: some View {
+        if !elm.adapterInfo.isEmpty { LabeledContent("Adapter", value: elm.adapterInfo) }
+    }
+}
+
+private struct DemoRows: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        if let demo = model.demo {
+            LabeledContent("Running", value: demo.label)
+            Button("End demo", role: .destructive) { model.stopDemo() }
+        }
+        ForEach(DemoBus.Scenario.allCases) { sc in
+            Button {
+                Task { await model.startDemo(sc) }
+            } label: {
+                Label("Demo: \(sc.label)", systemImage: model.demo == sc ? "checkmark.circle.fill" : "play.circle")
+            }
+        }
     }
 }

@@ -3,9 +3,9 @@ import SwiftUI
 struct RideView: View {
     /// Pushed from Settings rather than shown as its own tab.
     var embedded = false
-    @EnvironmentObject var model: AppModel
     @EnvironmentObject var rides: RideTracker
-    @EnvironmentObject var signals: SignalStore
+    /// Only read when a ride starts or ends, so not observed (it changes with every refresh).
+    private var signals: SignalStore { AppModel.shared.signals }
     @AppStorage("useMiles") private var useMiles = false
 
     var body: some View {

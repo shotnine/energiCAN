@@ -84,10 +84,13 @@ final class AppModel: ObservableObject {
         forwarders.append(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)
             .sink { [unowned self] _ in self.inBackground = false })
 
-        // Re-publish child changes so views observing AppModel refresh.
-        for child in [transport.objectWillChange, elm.objectWillChange] {
-            forwarders.append(child.sink { [unowned self] _ in self.objectWillChange.send() })
-        }
+        // Views read model.transport.isReady and model.elm.isMonitoring: re-publish when those
+        // flip, not on every change of the link (log lines, filter switches, overflow counts),
+        // which redrew every screen several times a second.
+        forwarders.append(transport.$state.map { $0 == .ready }.removeDuplicates().dropFirst()
+            .sink { [unowned self] _ in self.objectWillChange.send() })
+        forwarders.append(elm.$mode.map { $0 == .monitoring }.removeDuplicates().dropFirst()
+            .sink { [unowned self] _ in self.objectWillChange.send() })
     }
 
     private func ingest(_ f: CANFrame) {
@@ -144,13 +147,13 @@ final class AppModel: ObservableObject {
             torqueNm = Double(Int16(bitPattern: UInt16(f.data[2]) | UInt16(f.data[3]) << 8)) / 10
         }
         if f.id == 0x109 {
+            // Publish only when something shown changes: writing the time into the published
+            // value on every 0x109 frame redrew the app dozens of times a second.
             var m = rideModes
             m.ingest(f)
             if m.rideMap != rideModes.rideMap || m.regenMap != rideModes.regenMap
-                || m.changing != rideModes.changing || f.time - rideModes.time > 2 {
+                || m.changing != rideModes.changing || m.tractionEvent != rideModes.tractionEvent {
                 rideModes = m
-            } else {
-                rideModes.time = f.time
             }
         }
     }
@@ -333,8 +336,10 @@ final class AppModel: ObservableObject {
         abrp.autoOpenIfDue(model: self)
         do {
             let chargingNow = charging.state.session == .ac || charging.state.session == .dc
-            trip.tick(odo: signals.value(for: .odometer), powerKW: currentPowerKW, speedKmh: currentSpeedKmh,
-                      soc: signals.value(for: .soc), charging: chargingNow, dt: 0.2)
+            var t = trip
+            t.tick(odo: signals.value(for: .odometer), powerKW: currentPowerKW, speedKmh: currentSpeedKmh,
+                   soc: signals.value(for: .soc), charging: chargingNow, dt: 0.2)
+            if t != trip { trip = t }   // parked, nothing changes: don't redraw
             if demo == nil, Date().timeIntervalSince1970 - lastTripSave > 15 { saveTrip() }
         }
         recent.add(speedKmh: currentSpeedKmh, powerKW: currentPowerKW)

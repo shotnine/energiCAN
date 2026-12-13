@@ -197,15 +197,6 @@ final class ChargeController: ObservableObject {
     private var goalSince: TimeInterval?
     private var goalDone = false
 
-    /// Turns the goal on at `mv` and starts watching afresh, even if this charge already reached one.
-    func setGoal(mv: Int) {
-        plan.goalMv = mv
-        plan.goalEnabled = true
-        goalSince = nil
-        goalDone = false
-        goalStatus = nil
-    }
-
     /// Called from the refresh loop while charging, with the latest SoC and cell spread (mV).
     func evaluateGoal(soc: Double?, spreadMv: Double?) async {
         guard plan.goalEnabled, !goalDone, state.session == .ac || state.session == .dc else { return }
@@ -565,20 +556,25 @@ final class ChargeController: ObservableObject {
         }
     }
 
-    func setSocLimit(_ pct: Int, stationary: Bool) async {
+    /// True when the bike confirmed the new limit; `status` says what happened either way.
+    @discardableResult
+    func setSocLimit(_ pct: Int, stationary: Bool) async -> Bool {
         guard stationary || state.session == .ac || state.session == .dc else {
-            return fail("Only change the charge limit while the bike is parked.")
+            fail("Only change the charge limit while the bike is parked."); return false
         }
-        guard (50...100).contains(pct) else { return fail("Pick a limit from 50 to 100 %.") }
+        guard (50...100).contains(pct) else { fail("Pick a limit from 50 to 100 %."); return false }
+        var confirmed = false
         let frames = [ELM327.TXFrame(id: 0x120, data: [0xAC, 0xFF, UInt8(pct), 0, 0, 0, 0, 0])]
         await run("Set charge limit to \(pct) %", frames) { replies in
             if let r = replies.first(where: { $0.id == 0x121 && $0.data.count == 8 && $0.data[0] == 0x2C }) {
-                return r.data[2] == UInt8(pct)
+                confirmed = r.data[2] == UInt8(pct)
+                return confirmed
                     ? "The bike confirmed a \(pct) % charge limit."
                     : "The bike replied with \(r.data[2]) %, not \(pct) %."
             }
             return "Sent \(pct) %, but no reply came back. Use Read to check."
         }
+        return confirmed
     }
 
     // MARK: - Plumbing
