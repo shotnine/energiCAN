@@ -20,7 +20,13 @@ enum BikeProfile {
         d.set(v.kWh ?? 0, forKey: packKey)
         if d.bool(forKey: keepVINKey) { d.set(v.vin, forKey: vinKey) } else { d.removeObject(forKey: vinKey) }
         d.set("done", forKey: setupKey)
+        d.set(true, forKey: fromVINKey)
     }
+
+    /// Set once the model has come from a VIN, so the first-connection offer isn't shown again.
+    static let fromVINKey = "bike.fromVIN"
+    /// Set once the rider has been offered a VIN read on a live connection.
+    static let vinOfferedKey = "bike.vinOffered"
 
     /// Riders who set up their bike or battery before this step existed aren't asked again.
     static var alreadySetUp: Bool {
@@ -99,16 +105,20 @@ struct BikeWelcome: View {
     }
 }
 
-/// When the bike first goes live after the rider chose "read it from the bike", offer to read the VIN.
+/// The first time the bike goes live, offer to read the VIN. Reads it, shows what it says,
+/// offers to show the VIN itself, and saves only once the rider confirms it.
 struct BikeSetupPrompt: ViewModifier {
     @EnvironmentObject private var model: AppModel
     @AppStorage(BikeProfile.setupKey) private var setup = ""
+    @AppStorage(BikeProfile.vinOfferedKey) private var offered = false
+    @AppStorage(BikeProfile.fromVINKey) private var fromVIN = false
     @State private var ask = false
     @State private var askedThisLaunch = false
-    @State private var showBike = false
+    @State private var showRead = false
 
     private func check() {
-        guard setup == "pending", !askedThisLaunch, model.dashboardStreaming, model.demo == nil else { return }
+        guard !askedThisLaunch, model.dashboardStreaming, model.demo == nil, !fromVIN,
+              setup == "pending" || !offered else { return }
         askedThisLaunch = true
         ask = true
     }
@@ -117,19 +127,132 @@ struct BikeSetupPrompt: ViewModifier {
         content
             .onChange(of: model.dashboardStreaming) { _, _ in check() }
             .onAppear(perform: check)
-            .alert("Set up your bike?", isPresented: $ask) {
-                Button("Read the VIN") { setup = "done"; showBike = true }
+            .alert("Read your bike's VIN?", isPresented: $ask) {
+                Button("Read the VIN") { offered = true; showRead = true }
                 Button("Not now", role: .cancel) {}
-                Button("Don't ask again") { setup = "done" }
+                Button("Don't ask again") { offered = true; if setup == "pending" { setup = "done" } }
             } message: {
-                Text("energiCAN can read the VIN from the bike to get the battery size, charge times and range right. Live data pauses for a few seconds.")
+                Text("energiCAN can read the VIN from the bike to get the model, battery size, charge times and range right. Live data pauses for a few seconds.")
             }
-            .sheet(isPresented: $showBike) {
-                NavigationStack {
-                    BatterySizeView(autoRead: true)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showBike = false } } }
-                }
+            .sheet(isPresented: $showRead) {
+                VINReadSheet { showRead = false }
+                    .presentationDetents([.medium, .large])
             }
+    }
+}
+
+/// Reads the VIN, then: result → "Show the VIN?" → "Is this your VIN?" → saved.
+struct VINReadSheet: View {
+    let close: () -> Void
+
+    @EnvironmentObject private var diag: Diagnostics
+    @AppStorage(BikeProfile.keepVINKey) private var keepVIN = false
+    @AppStorage(BikeProfile.vinKey) private var savedVIN = ""
+
+    private enum Step { case reading, failed(String), found(BikeVIN), showing(BikeVIN), typing, saved(BikeVIN) }
+    @State private var step = Step.reading
+    @State private var typed = ""
+    @State private var typedProblem: String?
+    @State private var setBattery = true
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                content
+                Spacer(minLength: 0)
+            }
+            .padding()
+            .frame(maxWidth: .infinity)
+            .navigationTitle("Your bike")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", action: close) } }
+        }
+        .task { await read() }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch step {
+        case .reading:
+            ProgressView()
+            Text("Reading the VIN…").font(.headline)
+            Text("Keep the key on. Live data pauses for a few seconds.")
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        case .failed(let why):
+            Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
+            Text(why).multilineTextAlignment(.center)
+            Button("Try again") { Task { await read() } }.buttonStyle(.borderedProminent)
+            Button("Type the VIN") { step = .typing }
+        case .found(let v):
+            summary(v)
+            Text("Show the VIN?").font(.headline)
+            Button("Show VIN") { step = .showing(v) }.buttonStyle(.borderedProminent)
+            Button("Save without showing") { save(v) }
+        case .showing(let v):
+            summary(v)
+            Text(v.vin).font(.title3.monospaced().bold()).textSelection(.enabled)
+            Text("Is this the VIN on your bike's frame?").font(.headline)
+            Button("Yes, that's my VIN") { save(v) }.buttonStyle(.borderedProminent)
+            Button("No, type it") { step = .typing }
+        case .typing:
+            TextField("VIN (17 characters)", text: $typed)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .font(.body.monospaced()).textFieldStyle(.roundedBorder)
+                .submitLabel(.done).onSubmit(checkTyped)
+            if let typedProblem { Text(typedProblem).font(.footnote).foregroundStyle(.orange) }
+            Button("Check", action: checkTyped).buttonStyle(.borderedProminent).disabled(typed.isEmpty)
+        case .saved(let v):
+            Image(systemName: "checkmark.circle.fill").font(.largeTitle).foregroundStyle(.green)
+            summary(v)
+            Text("Saved. You can change it in Settings → Your bike.")
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button("Done", action: close).buttonStyle(.borderedProminent)
+        }
+    }
+
+    @ViewBuilder private func summary(_ v: BikeVIN) -> some View {
+        VStack(spacing: 4) {
+            Text(v.model ?? "Model not recognised").font(.title2.bold())
+            Text([v.year.map(String.init), v.kWh.map { String(format: "%.1f kWh", $0) }]
+                .compactMap { $0 }.joined(separator: " · "))
+                .foregroundStyle(.secondary)
+        }
+        if case .saved = step {} else {
+            if let k = v.kWh, abs(k - BatteryPack.capacityKWh) > 0.05 {
+                Toggle(String(format: "Set battery size to %.1f kWh (now %.1f)", k, BatteryPack.capacityKWh), isOn: $setBattery)
+                    .font(.footnote)
+            }
+            if case .showing = step { Toggle("Keep the VIN in energiCAN", isOn: $keepVIN).font(.footnote) }
+        }
+    }
+
+    private func read() async {
+        step = .reading
+        do {
+            let text = try await diag.readVIN()
+            do { step = .found(try BikeVIN(text)) }
+            catch { step = .failed((error as? BikeVIN.Problem)?.text ?? error.localizedDescription) }
+        } catch {
+            step = .failed(error.localizedDescription)
+        }
+    }
+
+    private func checkTyped() {
+        do {
+            let v = try BikeVIN(typed)
+            typedProblem = nil
+            save(v)
+        } catch {
+            typedProblem = (error as? BikeVIN.Problem)?.text
+        }
+    }
+
+    private func save(_ v: BikeVIN) {
+        if setBattery, let k = v.kWh, abs(k - BatteryPack.capacityKWh) > 0.05, let name = v.model {
+            BikeModels.apply(model: name, year: v.year ?? 0, kWh: k)
+        }
+        BikeProfile.remember(v)
+        if keepVIN { savedVIN = v.vin }
+        step = .saved(v)
     }
 }
 
