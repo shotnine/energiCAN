@@ -38,6 +38,7 @@ struct BatterySizeView: View {
     @AppStorage(BikeProfile.packKey) private var bikePack = 0.0
     @AppStorage(BikeProfile.keepVINKey) private var keepVIN = false
     @AppStorage(BikeProfile.vinKey) private var savedVIN = ""
+    @State private var showVIN = false
     @State private var autoReadDone = false
     @State private var vinText = ""
     @State private var found: BikeVIN?
@@ -127,7 +128,15 @@ struct BatterySizeView: View {
                 if bikePack > 0 { LabeledContent("Battery on the spec sheet", value: String(format: "%.1f kWh", bikePack)) }
                 LabeledContent("Battery size the app uses", value: String(format: "%.1f kWh", capacity))
                 if !savedVIN.isEmpty {
-                    LabeledContent("VIN") { Text(savedVIN).font(.body.monospaced()).textSelection(.enabled) }
+                    Button { withAnimation { showVIN.toggle() } } label: {
+                        LabeledContent("VIN") {
+                            Text(showVIN ? savedVIN : "Tap to show")
+                                .font(showVIN ? .body.monospaced() : .body)
+                                .foregroundStyle(showVIN ? .primary : .secondary)
+                        }
+                    }
+                    .tint(.primary)
+                    Button("Copy VIN", systemImage: "doc.on.doc") { UIPasteboard.general.string = savedVIN }
                     Button("Forget the VIN", role: .destructive) { savedVIN = ""; keepVIN = false }
                 }
             } header: {

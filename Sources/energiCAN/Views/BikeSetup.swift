@@ -64,9 +64,22 @@ struct BikeWelcome: View {
     private var form: some View {
         Form {
             Section {
-                BikeModelPickers(model: $model, year: $year)
+                Button {
+                    setup = "pending"; done()
+                } label: {
+                    Label("Read the VIN from the bike when I connect", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.headline)
+                }
+                Button("Type the VIN") { typeVIN = true }
+            } header: {
+                Text("From the VIN")
             } footer: {
-                Text("energiCAN needs the battery size for charge times, range and ABRP. Pick your model and the battery size follows.")
+                Text("energiCAN needs your model and battery size for charge times, range and ABRP. The VIN tells it both.")
+            }
+            Section {
+                BikeModelPickers(model: $model, year: $year)
+            } header: {
+                Text("Or pick your model")
             }
             Section {
                 if let known, !ownSize {
@@ -93,11 +106,7 @@ struct BikeWelcome: View {
                 .disabled(size == nil)
             }
             Section {
-                Button("Read the VIN from the bike when I connect") { setup = "pending"; done() }
-                Button("Type the VIN") { typeVIN = true }
                 Button("Skip for now") { setup = "done"; done() }.foregroundStyle(.secondary)
-            } header: {
-                Text("Or")
             } footer: {
                 Text("You can change all of this later in Settings → Your bike.")
             }
