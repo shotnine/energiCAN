@@ -1,4 +1,39 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+/// Ride history as a spreadsheet, written only when the rider shares it.
+private struct RidesCSV: Transferable {
+    let rides: [Ride]
+    let miles: Bool
+
+    var text: String {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        iso.timeZone = .current
+        let d = miles ? 0.621371 : 1.0
+        let u = miles ? "mi" : "km"
+        func f(_ v: Double?, _ fmt: String) -> String { v.map { String(format: fmt, $0) } ?? "" }
+        var out = "start,end,duration_min,moving_min,distance_\(u),avg_moving_speed_\(u)h,max_speed_\(u)h,energy_kwh,regen_kwh,wh_per_\(u),soc_start,soc_end\n"
+        for r in rides.sorted(by: { $0.start < $1.start }) {
+            out += [iso.string(from: r.start), iso.string(from: r.end),
+                    f(r.duration / 60, "%.1f"), f(r.movingSeconds / 60, "%.1f"),
+                    f(r.distanceKm * d, "%.2f"), f(r.plausibleAvgMovingSpeedKmh.map { $0 * d }, "%.1f"),
+                    f(r.maxSpeedKmh * d, "%.1f"), f(r.energyKWh, "%.3f"), f(r.regenKWh, "%.3f"),
+                    f(r.whPerKm.map { $0 / d }, "%.0f"), f(r.socStart, "%.1f"), f(r.socEnd, "%.1f"),
+            ].joined(separator: ",") + "\n"
+        }
+        return out
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .commaSeparatedText) { item in
+            let day = Date().formatted(.iso8601.year().month().day())
+            let url = FileManager.default.temporaryDirectory.appending(path: "energiCAN rides \(day).csv")
+            try item.text.write(to: url, atomically: true, encoding: .utf8)
+            return SentTransferredFile(url)
+        }
+    }
+}
 
 struct RideView: View {
     /// Pushed from Settings rather than shown as its own tab.
@@ -52,7 +87,17 @@ struct RideView: View {
             }
             .navigationTitle("Rides")
             .navigationDestination(for: Ride.self) { RideDetail(ride: $0) }
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { ConnectionButton() } }
+            .toolbar {
+                if !rides.history.isEmpty {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ShareLink(item: RidesCSV(rides: rides.history, miles: useMiles),
+                                  preview: SharePreview("energiCAN rides")) {
+                            Label("Export rides (CSV)", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { ConnectionButton() }
+            }
         }
     }
 }

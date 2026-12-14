@@ -87,6 +87,17 @@ struct SnifferView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(recorder.isRecording ? "Stop recording" : "Record")
             }
+            if !recorder.isRecording, let file = recorder.currentFile {
+                HStack {
+                    ShareLink(item: file) { Label("Share recording", systemImage: "square.and.arrow.up") }
+                        .buttonStyle(.bordered)
+                    NavigationLink { LogsView() } label: { Label("All recordings", systemImage: "doc.text") }
+                        .buttonStyle(.bordered)
+                }
+                .font(.footnote)
+                Text("Saved as \(file.lastPathComponent). Also in the Files app under energiCAN → Logs.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

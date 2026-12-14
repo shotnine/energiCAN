@@ -185,8 +185,17 @@ final class Diagnostics: ObservableObject {
     func readVIN() async throws -> String {
         running = true
         defer { running = false }
-        let energica: Error
-        do { return try await readEnergicaVIN() } catch { energica = error }
+        // The bike often misses the first try, so ask up to 3 times and keep only a VIN that
+        // passes its check digit (Energica fills it in; a garbled read won't).
+        var energica: Error = Self.failure("The bike didn't send its VIN. Check the key is on, or type the VIN in.")
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
+            do {
+                let vin = try await readEnergicaVIN()
+                if Self.checkDigitOK(vin) { return vin }
+                energica = Self.failure("The VIN came back garbled (\(vin)). Try again, or type the VIN in.")
+            } catch { energica = error }
+        }
         let generic = try? await request { () async throws -> String in
             for (cmd, prefix) in [("0902", [UInt8(0x49), 0x02]), ("22F190", [0x62, 0xF1, 0x90])] {
                 let lines = (try? await elm.command(cmd, timeout: 4)) ?? []
@@ -219,6 +228,26 @@ final class Diagnostics: ObservableObject {
         case .incomplete: throw Self.failure("The VIN reply was cut short. Try again, or type the VIN in.")
         case .silent: throw Self.failure("The bike didn't send its VIN. Check the key is on, or type the VIN in.")
         }
+    }
+
+    /// ISO 3779 check digit in position 9, plus the Energica prefix.
+    nonisolated static func checkDigitOK(_ vin: String) -> Bool {
+        let c = Array(vin.uppercased())
+        guard c.count == 17, vin.uppercased().hasPrefix("ZNN") else { return false }
+        func value(_ ch: Character) -> Int? {
+            if let d = ch.wholeNumberValue { return d }
+            let table = "A1B2C3D4E5F6G7H8J1K2L3M4N5P7R9S2T3U4V5W6X7Y8Z9"
+            guard let i = table.firstIndex(of: ch), ch.isLetter else { return nil }
+            return table[table.index(after: i)].wholeNumberValue
+        }
+        let weights = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]
+        var sum = 0
+        for (ch, w) in zip(c, weights) {
+            guard let v = value(ch) else { return false }
+            sum += v * w
+        }
+        let r = sum % 11
+        return c[8] == (r == 10 ? "X" : Character(String(r)))
     }
 
     enum VINReply: Equatable { case vin(String), refused(UInt8), incomplete, silent }
