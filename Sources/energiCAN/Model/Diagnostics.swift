@@ -180,16 +180,81 @@ final class Diagnostics: ObservableObject {
 
     // MARK: - VIN
 
-    /// Asks the bike for its VIN: OBD-II Mode 09 PID 02 first, then UDS ReadDataByIdentifier F190.
-    /// Not yet tried on an Energica. Read-only.
+    /// Asks the bike for its VIN the way Energica's own tool does: controller A9, sent on 7C0,
+    /// replies on 7E0 from tester address F1. Falls back to OBD-II 09 02 and UDS 22 F190. Read-only.
     func readVIN() async throws -> String {
-        try await request {
+        running = true
+        defer { running = false }
+        let energica: Error
+        do { return try await readEnergicaVIN() } catch { energica = error }
+        let generic = try? await request { () async throws -> String in
             for (cmd, prefix) in [("0902", [UInt8(0x49), 0x02]), ("22F190", [0x62, 0xF1, 0x90])] {
                 let lines = (try? await elm.command(cmd, timeout: 4)) ?? []
                 if let vin = Self.vin(from: Self.payload(from: lines), after: prefix) { return vin }
             }
-            throw Self.failure("The bike didn't send its VIN. Check the key is on, or type the VIN in.")
+            throw Self.failure("")
         }
+        if let generic { return generic }
+        throw energica
+    }
+
+    /// `10 81` (standard session), `1A 90` (VIN), then flow control `30 FF 00` so the rest follows.
+    /// The bike numbers its continuation frames from 0, so the reply is put together here.
+    private func readEnergicaVIN() async throws -> String {
+        await elm.stopMonitor()
+        _ = try? await elm.command("ATCEA")
+        _ = try? await elm.command("ATH1")
+        func frame(_ b: [UInt8]) -> ELM327.TXFrame {
+            ELM327.TXFrame(id: 0x7C0, data: [0xA9] + b + Array(repeating: 0, count: 7 - b.count))
+        }
+        let replies = try await elm.transmit([
+            frame([0x02, 0x10, 0x81]),
+            frame([0x02, 0x1A, 0x90]),
+            frame([0x30, 0xFF, 0x00]),
+        ], listen: 0x7E0, waitMs: 300)
+        _ = try? await elm.command("ATCAF0")
+        switch Self.energicaVIN(from: replies.filter { $0.id == 0x7E0 }.map(\.data)) {
+        case .vin(let v): return v
+        case .refused(let nrc): throw Self.failure(String(format: "The bike refused the VIN request (code %02X). Type the VIN in instead.", nrc))
+        case .incomplete: throw Self.failure("The VIN reply was cut short. Try again, or type the VIN in.")
+        case .silent: throw Self.failure("The bike didn't send its VIN. Check the key is on, or type the VIN in.")
+        }
+    }
+
+    enum VINReply: Equatable { case vin(String), refused(UInt8), incomplete, silent }
+
+    /// Puts together the `5A 90` reply from 7E0 frames (each starts with F1, the tester address).
+    nonisolated static func energicaVIN(from frames: [[UInt8]]) -> VINReply {
+        var payload: [UInt8] = []
+        var total = 0
+        var nextSeq: UInt8?
+        for d in frames where d.count >= 3 && d[0] == 0xF1 {
+            let pci = d[1] >> 4
+            switch pci {
+            case 0:  // single frame
+                let n = Int(d[1] & 0x0F)
+                let body = Array(d[2..<min(d.count, 2 + n)])
+                if body.count >= 3, body[0] == 0x7F, body[1] == 0x1A { return .refused(body[2]) }
+                if body.first == 0x5A, body.count >= 2, body[1] == 0x90 { payload = body; total = body.count }
+            case 1:  // first frame
+                total = Int(d[1] & 0x0F) << 8 | Int(d[2])
+                payload = Array(d[3...])
+                nextSeq = nil
+            case 2 where total > 0:  // consecutive frame, numbered from 0 here (1 elsewhere)
+                let seq = d[1] & 0x0F
+                if let n = nextSeq, seq != n { return .incomplete }
+                nextSeq = (seq + 1) & 0x0F
+                payload += d[2...]
+            default: break
+            }
+        }
+        guard total > 0 else { return .silent }
+        guard payload.count >= total else { return .incomplete }
+        payload = Array(payload.prefix(total))
+        guard payload.starts(with: [0x5A, 0x90]) else { return .silent }
+        let text = String(decoding: payload.dropFirst(2).filter { (0x30...0x5A).contains($0) }, as: UTF8.self)
+        guard text.count >= 17 else { return .incomplete }
+        return .vin(String(text.prefix(17)))
     }
 
     /// The 17 VIN characters after a reply's prefix (Mode 09 adds a count byte, 01, first).

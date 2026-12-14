@@ -238,11 +238,13 @@ final class ELM327: ObservableObject {
         try await expectOK(String(format: "ATCRA %03X", listenID))
         try await expectOK(String(format: "ATST %02X", max(1, min(255, waitMs / 4))))
         do {
+            var header: UInt32?
             for f in frames {
                 guard f.id <= 0x7FF, (1...8).contains(f.data.count) else {
                     throw ELMError.unsupported("frame \(f.id)")
                 }
-                try await expectOK(String(format: "ATSH %03X", f.id))
+                // Skip a repeated header: a flow-control frame has to follow its first frame quickly.
+                if header != f.id { try await expectOK(String(format: "ATSH %03X", f.id)); header = f.id }
                 let hex = f.data.map { String(format: "%02X", $0) }.joined()
                 appendTerminal(String(format: "TX %03X ", f.id) + f.data.hexString)
                 let lines = try await command(hex, timeout: 3)
