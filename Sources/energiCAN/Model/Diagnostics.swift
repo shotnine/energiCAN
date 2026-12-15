@@ -203,6 +203,7 @@ final class Diagnostics: ObservableObject {
             }
             throw Self.failure("")
         }
+        running = true
         if let generic { return generic }
         throw energica
     }

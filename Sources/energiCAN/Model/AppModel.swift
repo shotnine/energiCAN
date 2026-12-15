@@ -583,8 +583,10 @@ final class AppModel: ObservableObject {
         guard dashboardStreaming else { return }
         let now = Date().timeIntervalSince1970
         guard transport.isReady else { dashboardStreaming = false; return }
-        if elm.isMonitoring { lastMonitoringSeen = now }
-        guard !charging.busy, now - lastAutoRestart > 10 else { return }
+        // A diagnostic read (VIN, fault codes) stops the stream on purpose: wait for it, and
+        // give it a few seconds' grace after, instead of restarting the stream mid-read.
+        if elm.isMonitoring || diagnostics.running { lastMonitoringSeen = now }
+        guard !charging.busy, !diagnostics.running, now - lastAutoRestart > 10 else { return }
         let chargingNow = charging.state.session == .ac || charging.state.session == .dc
         let dropped = now - lastMonitoringSeen > 5
         if chargingNow != streamedForCharging || dropped || (!chargingNow && speedSource != streamedSpeedSource)
