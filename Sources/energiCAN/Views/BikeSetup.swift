@@ -45,12 +45,36 @@ struct BikeWelcome: View {
     @State private var ownSize = false
     @State private var kWh = BatteryPack.defaultKWh
     @State private var typeVIN = false
+    @State private var readingVIN = false
+    @EnvironmentObject private var transport: BLETransport
+    @EnvironmentObject private var elm: ELM327
+    @EnvironmentObject private var appModel: AppModel
+
+    /// The dongle is connected and set up, so a VIN read can go.
+    private var bikeReady: Bool {
+        transport.isReady && (appModel.dashboardStreaming || (elm.mode == .idle && !elm.adapterInfo.isEmpty))
+    }
 
     private var known: Double? { BikeModels.kWh(for: model) }
     /// The size to save: the model's, unless the rider enters it or the model's isn't known.
     private var size: Double? { ownSize || (model != "" && known == nil) ? kWh : known }
 
     var body: some View {
+        if readingVIN {
+            // Closing without saving goes back to this screen; saving finishes setup.
+            VINReadSheet {
+                readingVIN = false
+                if setup == "done" { done() }
+            }
+        } else {
+            welcome
+                .onAppear { if !transport.isReady { transport.startScan() } }
+                .onDisappear { if !transport.isReady { transport.stopScan() } }
+                .onChange(of: bikeReady) { _, ready in if ready, appModel.demo == nil { readingVIN = true } }
+        }
+    }
+
+    private var welcome: some View {
         NavigationStack {
             if typeVIN {
                 BatterySizeView()
@@ -64,17 +88,38 @@ struct BikeWelcome: View {
     private var form: some View {
         Form {
             Section {
-                Button {
-                    setup = "pending"; done()
-                } label: {
-                    Label("Read the VIN from the bike when I connect", systemImage: "antenna.radiowaves.left.and.right")
-                        .font(.headline)
+                if transport.isReady {
+                    HStack {
+                        ProgressView()
+                        Text("Connected to \(transport.connectedName ?? "the dongle"). Getting ready to read the VIN…")
+                    }
+                    if bikeReady { Button("Read the VIN") { readingVIN = true } }
+                } else {
+                    let devices = transport.discovered
+                    if devices.isEmpty {
+                        HStack { ProgressView(); Text("Looking for your dongle…").foregroundStyle(.secondary) }
+                    }
+                    ForEach(devices) { d in
+                        Button {
+                            transport.connect(d.id)
+                        } label: {
+                            HStack {
+                                Image(systemName: d.looksLikeOBD ? "car.side" : "antenna.radiowaves.left.and.right")
+                                    .foregroundStyle(d.looksLikeOBD ? Color.green : Color.secondary)
+                                Text(d.name).foregroundStyle(.primary)
+                                Spacer()
+                                if transport.state == .connecting || transport.state == .discovering { ProgressView() }
+                            }
+                        }
+                    }
                 }
-                Button("Type the VIN") { typeVIN = true }
+                if let e = transport.lastError { Text(e).font(.footnote).foregroundStyle(.orange) }
+                Button("Type the VIN instead") { typeVIN = true }
+                Button("Read it later, when I connect") { setup = "pending"; done() }
             } header: {
-                Text("From the VIN")
+                Text("Connect and read the VIN")
             } footer: {
-                Text("energiCAN needs your model and battery size for charge times, range and ABRP. The VIN tells it both.")
+                Text("Turn the key on so the dongle has power, then tap it here. energiCAN reads the VIN to get your model and battery size for charge times, range and ABRP. Don't pair the dongle in iOS Settings.")
             }
             Section {
                 BikeModelPickers(model: $model, year: $year)
@@ -126,6 +171,8 @@ struct BikeSetupPrompt: ViewModifier {
     @State private var showRead = false
 
     private func check() {
+        // A brand-new rider is still on the welcome screen, which reads the VIN itself.
+        guard !(setup.isEmpty && !BikeProfile.alreadySetUp) else { return }
         guard !askedThisLaunch, model.dashboardStreaming, model.demo == nil, !fromVIN,
               setup == "pending" || !offered else { return }
         askedThisLaunch = true

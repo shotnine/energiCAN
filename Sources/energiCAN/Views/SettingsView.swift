@@ -120,6 +120,21 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        YourBikeView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "motorcycle").font(.title2).foregroundStyle(.green).frame(width: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Your bike").font(.headline)
+                                Text((bikeModel.isEmpty ? "Not set up" : bikeModel) + " · " + String(format: "%.1f kWh", capacityKWh))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
                 let shown = AppTab.shown(tabsShown)
                 let tucked = AppTab.optional.filter { !shown.contains($0) && $0 != .charge }
                 if !tucked.isEmpty {
@@ -154,7 +169,7 @@ struct SettingsView: View {
                     NavigationLink {
                         BatterySizeView()
                     } label: {
-                        LabeledContent("Your bike", value: (bikeModel.isEmpty ? "" : bikeModel + " · ") + String(format: "%.1f kWh", capacityKWh))
+                        LabeledContent("Battery and VIN", value: String(format: "%.1f kWh", capacityKWh))
                     }
                     Stepper(value: $socOffset, in: -10...10) {
                         VStack(alignment: .leading, spacing: 2) {
