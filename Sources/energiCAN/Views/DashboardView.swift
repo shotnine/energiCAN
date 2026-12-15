@@ -1521,6 +1521,8 @@ private struct TiltPage: View {
     @State private var yaw = 150.0   // from behind and a little to the left: lean right shows as right
     @State private var dragYaw: Double?
     @State private var held: (roll: Double, pitch: Double)?
+    @AppStorage(BikeLook.key) private var lookStored = ""
+    @AppStorage("bike3D.lamps") private var showLamps = true
     /// The yaw when a two-finger twist began; while set, one-finger lean/pitch is paused.
     @State private var twistYaw: Double?
     @State private var smoother = TiltSmoother()
@@ -1580,7 +1582,8 @@ private struct TiltPage: View {
     private func bike3D(roll: Double, pitch: Double) -> some View {
         TimelineView(.animation) { tl in
             let s = smoother.step(roll: roll, pitch: pitch, at: tl.date, instant: held != nil)
-            Bike3DView(roll: s.roll, pitch: s.pitch, yaw: yaw)
+            Bike3DView(roll: s.roll, pitch: s.pitch, yaw: yaw,
+                       look: BikeLook(stored: lookStored) ?? .standard, lamps: showLamps ? model.lamps : .off)
         }
         .frame(height: 230)
         .contentShape(Rectangle())

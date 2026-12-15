@@ -254,6 +254,9 @@ final class DemoBus: ObservableObject {
             } else if t.truncatingRemainder(dividingBy: 40) < 8 { blink = 0x04 }
         }
         send(0x102, [0, scenario == .riding ? 0x38 : 0x10, blink, 0] + le16(roll) + le16(pitch))   // riding: key + stand up + Go
+        // 0x0A0 b5: front brake pressure (bar), when braking hard enough to slow the bike.
+        let brakeBar: UInt8 = scenario == .riding && (braking || accel < -2) ? 18 : 0
+        send(0x0A0, [0, 0, 0, 0, 0, brakeBar, 0, 0])
         // 0x02C b2-3: delivered torque, 0.1 Nm.
         send(0x02C, [0, 0] + le16(Int(max(-60, min(215, powerKW * 2.3)) * 10)) + [0, 0, 0, 0])
         let throttlePct = manual ? throttle * 100 : max(0, powerKW) / 95 * 100

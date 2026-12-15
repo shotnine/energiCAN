@@ -135,6 +135,10 @@ final class AppModel: ObservableObject {
             let go = key && f.data[1] & 0x08 != 0     // b1 bit 3: Go (ready to ride)
             if go != inGo { inGo = go }
         }
+        if f.id == 0x0A0, f.data.count >= 6 {
+            frontBrakeBar = Double(f.data[5])
+            frontBrakeTime = f.time
+        }
         if f.id == 0x109, f.data.count >= 2 {
             throttlePct = Double(UInt16(f.data[0]) | UInt16(f.data[1]) << 8) / 10
         }
@@ -191,6 +195,25 @@ final class AppModel: ObservableObject {
     /// Apparent roll (+ right) and pitch (+ nose down), degrees, from 0x102.
     private(set) var rollDeg: Double?
     private(set) var pitchDeg: Double?
+    /// Roll and pitch only while 0x102 is fresh (≤ 3 s), for views that follow the bike.
+    var freshTilt: (roll: Double, pitch: Double)? {
+        guard Date().timeIntervalSince1970 - standTime < 3, let r = rollDeg, let p = pitchDeg else { return nil }
+        return (r, p)
+    }
+    /// Front brake pressure (0x0A0 b5, bar; not confirmed) and when it last arrived.
+    private(set) var frontBrakeBar: Double?
+    private(set) var frontBrakeTime: TimeInterval = 0
+    /// The lamps as the 3D bike should show them: signals flash with the app's flasher, the
+    /// headlight and tail light are on with the key, brake from the front brake pressure.
+    var lamps: BikeLamps {
+        let now = Date().timeIntervalSince1970
+        let b = blinker
+        let on = keyOn && now - standTime < 3
+        let braking = now - frontBrakeTime < 1.5 && (frontBrakeBar ?? 0) >= 3
+        return BikeLamps(left: (b == .left || b == .hazard) && blinkLit,
+                         right: (b == .right || b == .hazard) && blinkLit,
+                         brake: braking, running: on)
+    }
     /// Throttle position (0x109) and delivered motor torque (0x02C).
     private(set) var throttlePct: Double?
     /// Motor speed from 0x104.
