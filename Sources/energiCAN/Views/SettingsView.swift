@@ -771,9 +771,9 @@ struct RideLayoutEditor: View {
                     pageOrder = list.joined(separator: ",")
                 }
             } header: {
-                Text("Swipe pages, after the speed page")
+                Text("Swipe pages, right of the speed page")
             } footer: {
-                Text("Turn pages on or off in Settings → Ride screen.")
+                Text("The tilt page sits to the left of the speed page. Turn pages on or off in Settings → Ride screen.")
             }
             Section {
                 if sideways {

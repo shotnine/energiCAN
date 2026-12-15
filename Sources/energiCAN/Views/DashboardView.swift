@@ -12,7 +12,10 @@ struct DashboardView: View {
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
-    @State private var ridePage = 0
+    /// The ride screen's page, by id ("speed" is the dashboard).
+    @State private var ridePage = "speed"
+    /// The edge the next page slides in from.
+    @State private var ridePageEdge: Edge = .trailing
     /// A phone held sideways: one slim bar replaces the title and tab bars.
     private var landscape: Bool { verticalSizeClass == .compact }
 
@@ -54,7 +57,7 @@ struct DashboardView: View {
                     VStack(spacing: 6) {
                         slimBar
                         if current == .ride, !signals.signals.isEmpty {
-                            RideDash(page: $ridePage, landscape: .init(top: AnyView(demoControls), bottom: AnyView(footer)))
+                            RideDash(page: $ridePage, edge: $ridePageEdge, landscape: .init(top: AnyView(demoControls), bottom: AnyView(footer)))
                         } else {
                             ScrollView { VStack(spacing: 16) { screen }.padding(.bottom) }
                         }
@@ -140,7 +143,7 @@ struct DashboardView: View {
             }
             if current == .ride {
                 demoControls
-                RideDash(page: $ridePage)
+                RideDash(page: $ridePage, edge: $ridePageEdge)
             } else {
                 ChargeDash()
             }
@@ -178,7 +181,7 @@ struct DashboardView: View {
     /// Tabs and live controls in one menu, page dots in the middle, the link state on the right.
     private var slimBar: some View {
         ZStack {
-            if current == .ride, !signals.signals.isEmpty { RidePageDots(page: $ridePage, large: true) }
+            if current == .ride, !signals.signals.isEmpty { RidePageDots(page: $ridePage, edge: $ridePageEdge, large: true) }
             HStack(spacing: 10) {
                 slimMenu
                 Spacer()
@@ -706,7 +709,8 @@ private struct RangeAtSpeeds: View {
 
 /// The ride screen's swipe pages: the speed, then the optional ones in the rider's order.
 private struct RidePageDots: View {
-    @Binding var page: Int
+    @Binding var page: String
+    @Binding var edge: Edge
     /// Bigger touch targets, for the landscape bar.
     var large = false
     @AppStorage("ride.tripPage") private var tripPage = true
@@ -715,8 +719,9 @@ private struct RidePageDots: View {
     @AppStorage("ride.pageOrder") private var pageOrder = ""
 
     var body: some View {
-        let count = RideLayout.visiblePages(order: pageOrder, trip: tripPage, counters: countersPage, tilt: tiltPage).count
-        let current = min(page, count - 1)
+        let list = RideLayout.visiblePages(order: pageOrder, trip: tripPage, counters: countersPage, tilt: tiltPage)
+        let count = list.count
+        let current = list.firstIndex(of: page) ?? list.firstIndex(of: "speed") ?? 0
         if count > 1 {
             HStack(spacing: large ? 0 : 8) {
                 ForEach(0..<count, id: \.self) { i in
@@ -725,7 +730,10 @@ private struct RidePageDots: View {
                         .padding(.horizontal, large ? 10 : 0)
                         .frame(height: large ? 34 : 8)
                         .contentShape(Rectangle())
-                        .onTapGesture { withAnimation { page = i } }
+                        .onTapGesture {
+                            guard i != current else { return }
+                            RidePager.go(to: list[i], forward: i > current, page: $page, edge: $edge)
+                        }
                 }
             }
             .accessibilityElement().accessibilityLabel("Page \(current + 1) of \(count)")
@@ -737,7 +745,11 @@ private struct RideDash: View {
     /// Landscape only: what goes above and below the scrolling blocks.
     struct Extras { let top: AnyView; let bottom: AnyView }
 
-    @Binding var page: Int
+    @Binding var page: String
+    @Binding var edge: Edge
+    /// How far the current page has been dragged sideways, and whether this drag is a page swipe.
+    @State private var dragX: CGFloat = 0
+    @State private var swiping: Bool?
     /// Set when the phone is sideways: this view then fills the screen and scrolls by itself.
     var landscape: Extras? = nil
 
@@ -798,21 +810,24 @@ private struct RideDash: View {
 
     var body: some View {
         let list = pages
-        let current = list[min(page, list.count - 1)]
+        let current = list.contains(page) ? page : "speed"
+        let index = list.firstIndex(of: current) ?? 0
         VStack(spacing: 10) {
-            if landscape == nil { RidePageDots(page: $page) }
+            if landscape == nil { RidePageDots(page: $page, edge: $edge) }
             Group {
                 switch current {
-                case "trip": scrolling { TripPage() }.transition(.push(from: .trailing))
-                case "tilt": scrolling { TiltPage() }.transition(.push(from: .trailing))
-                case "counters": scrolling { CountersPage() }.transition(.push(from: .trailing))
+                case "trip": scrolling { TripPage() }
+                case "tilt": scrolling { TiltPage() }
+                case "counters": scrolling { CountersPage() }
                 default:
                     if !sideways { scrolling { speedPage } }
                     else if editingLayout { landscapeEditor }
                     else { landscapeSpeedPage }
                 }
             }
+            .offset(x: dragX)
             .id(current)
+            .transition(RidePager.transition(edge))
         }
         .overlay(alignment: .top) {
             if let msg = batteryAlerts.message ?? counters.dueMessage {
@@ -834,15 +849,34 @@ private struct RideDash: View {
         }
         .contentShape(Rectangle())
         .simultaneousGesture(
-            DragGesture(minimumDistance: 30).onEnded { v in
-                guard Date() > BikeTouch.until else { return }   // a drag on the 3D bike isn't a page swipe
-                let dx = v.translation.width, dy = v.translation.height
-                guard !editingLayout, abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
-                withAnimation(.easeOut(duration: 0.25)) {
-                    let p = min(page, list.count - 1)
-                    page = dx < 0 ? min(p + 1, list.count - 1) : max(p - 1, 0)
+            DragGesture(minimumDistance: 12)
+                .onChanged { v in
+                    let dx = v.translation.width, dy = v.translation.height
+                    if swiping == nil {
+                        // Decide once per drag: sideways is a page swipe, up and down is scrolling.
+                        // A drag on the 3D bike isn't a page swipe.
+                        swiping = !editingLayout && list.count > 1 && Date() > BikeTouch.until && abs(dx) > abs(dy) * 1.2
+                    }
+                    guard swiping == true else { return }
+                    let atEnd = (dx > 0 && index == 0) || (dx < 0 && index == list.count - 1)
+                    // Past the first or last page the page resists, like the system's.
+                    dragX = atEnd ? dx / (1 + abs(dx) / 60) : dx
                 }
-            }
+                .onEnded { v in
+                    defer { swiping = nil }
+                    guard swiping == true else { return }
+                    let dx = v.translation.width
+                    let flung = v.predictedEndTranslation.width
+                    let goNext = (dx < -80 || flung < -220) && index < list.count - 1
+                    let goBack = (dx > 80 || flung > 220) && index > 0
+                    if goNext || goBack {
+                        RidePager.go(to: list[index + (goNext ? 1 : -1)], forward: goNext, page: $page, edge: $edge) {
+                            dragX = 0
+                        }
+                    } else {
+                        withAnimation(RidePager.spring) { dragX = 0 }
+                    }
+                }
         )
     }
 
@@ -2431,7 +2465,8 @@ private struct EmptyMapCard: View {
 enum RideLayout {
     static let sections = ["modes", "indicators", "speed", "power", "powerBar", "peaks", "range", "rangeAtSpeeds",
                            "battery", "cells", "spreadLog"]
-    static let pages = ["trip", "counters", "tilt"]
+    /// Pages to the right of the speed page, in the rider's order. The tilt page sits to its left.
+    static let pages = ["trip", "counters"]
 
     static func name(_ id: String) -> String {
         switch id {
@@ -2486,8 +2521,8 @@ enum RideLayout {
     }
 
     static func visiblePages(order: String, trip: Bool, counters: Bool, tilt: Bool) -> [String] {
-        let on = ["trip": trip, "counters": counters, "tilt": tilt]
-        return ["speed"] + ordered(order, all: pages).filter { on[$0] ?? false }
+        let on = ["trip": trip, "counters": counters]
+        return (tilt ? ["tilt"] : []) + ["speed"] + ordered(order, all: pages).filter { on[$0] ?? false }
     }
 
     /// Groups the visible blocks into rows: each built-in block alone, runs of pinned signals
@@ -2721,6 +2756,31 @@ struct ColumnSplit: Layout {
             let w = column * CGFloat(u) + spacing * CGFloat(max(u - 1, 0))
             sv.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: w, height: bounds.height))
             x += w + spacing
+        }
+    }
+}
+
+/// How the ride screen's pages slide: the new page comes in from the side being swiped toward.
+@MainActor
+enum RidePager {
+    static let spring = Animation.spring(response: 0.38, dampingFraction: 0.88)
+
+    /// `from` is the edge the incoming page enters from; the outgoing page leaves by the other.
+    static func transition(_ from: Edge) -> AnyTransition {
+        let to: Edge = from == .trailing ? .leading : .trailing
+        return .asymmetric(insertion: .move(edge: from).combined(with: .opacity),
+                           removal: .move(edge: to).combined(with: .opacity))
+    }
+
+    /// Sets the direction first, so the outgoing page picks up the right exit, then changes page.
+    static func go(to target: String, forward: Bool, page: Binding<String>, edge: Binding<Edge>,
+                   alongside: @escaping () -> Void = {}) {
+        edge.wrappedValue = forward ? .trailing : .leading
+        DispatchQueue.main.async {
+            withAnimation(spring) {
+                alongside()
+                page.wrappedValue = target
+            }
         }
     }
 }
