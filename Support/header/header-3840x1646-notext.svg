@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="1646" viewBox="0 0 3840 1646">
+  <defs>
+    <radialGradient id="bg" cx="0.500" cy="0.5" r="0.9">
+      <stop offset="0" stop-color="#132313"/>
+      <stop offset="0.55" stop-color="#060B06"/>
+      <stop offset="1" stop-color="#000000"/>
+    </radialGradient>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="329.2" x2="0" y2="1316.8">
+      <stop offset="0" stop-color="#7CFF5B"/><stop offset="1" stop-color="#22C232"/>
+    </linearGradient>
+    <linearGradient id="gt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7CFF5B"/><stop offset="1" stop-color="#22C232"/>
+    </linearGradient>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="3840" y2="0">
+      <stop offset="0" stop-color="#22C232" stop-opacity="0"/>
+      <stop offset="0.25" stop-color="#22C232" stop-opacity="0.55"/>
+      <stop offset="0.500" stop-color="#7CFF5B" stop-opacity="1"/>
+      <stop offset="0.85" stop-color="#22C232" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#22C232" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="46.1"/>
+    </filter>
+  </defs>
+  <rect width="3840" height="1646" fill="url(#bg)"/>
+  <path d="M0,296.3V260.1H148.1V332.5H296.3V260.1H444.4V260.1H592.6V332.5H740.7V332.5H888.8V260.1H1037.0V332.5H1185.1V260.1H1333.3V332.5H1481.4V332.5H1629.5V260.1H1777.7V260.1H1925.8V260.1H2074.0V332.5H2222.1V260.1H2370.2V332.5H2518.4V332.5H2666.5V260.1H2814.7V332.5H2962.8V260.1H3110.9V260.1H3259.1V332.5H3407.2V260.1H3555.4V260.1H3703.5V332.5H3851.6" fill="none" stroke="#22C232" stroke-opacity="0.07" stroke-width="4.9"/><path d="M0,1366.2V1409.0H197.5V1323.4H395.0V1409.0H592.6V1323.4H790.1V1409.0H987.6V1409.0H1185.1V1323.4H1382.6V1323.4H1580.2V1323.4H1777.7V1409.0H1975.2V1323.4H2172.7V1409.0H2370.2V1409.0H2567.8V1323.4H2765.3V1409.0H2962.8V1323.4H3160.3V1323.4H3357.8V1409.0H3555.4V1323.4H3752.9V1323.4H3950.4" fill="none" stroke="#22C232" stroke-opacity="0.06" stroke-width="4.9"/><path d="M0,493.8V516.8H98.8V470.8H197.5V470.8H296.3V470.8H395.0V516.8H493.8V470.8H592.6V516.8H691.3V516.8H790.1V470.8H888.8V516.8H987.6V470.8H1086.4V470.8H1185.1V516.8H1283.9V470.8H1382.6V470.8H1481.4V516.8H1580.2V470.8H1678.9V470.8H1777.7V516.8H1876.4V516.8H1975.2V470.8H2074.0V516.8H2172.7V470.8H2271.5V516.8H2370.2V516.8H2469.0V470.8H2567.8V470.8H2666.5V470.8H2765.3V516.8H2864.0V470.8H2962.8V516.8H3061.6V516.8H3160.3V470.8H3259.1V516.8H3357.8V470.8H3456.6V470.8H3555.4V516.8H3654.1V470.8H3752.9V470.8H3851.6" fill="none" stroke="#22C232" stroke-opacity="0.04" stroke-width="4.9"/><path d="M0,1152.2V1125.9H123.4V1178.5H246.9V1178.5H370.3V1125.9H493.8V1178.5H617.2V1125.9H740.7V1125.9H864.2V1178.5H987.6V1125.9H1111.1V1125.9H1234.5V1178.5H1358.0V1125.9H1481.4V1125.9H1604.9V1178.5H1728.3V1178.5H1851.8V1125.9H1975.2V1178.5H2098.7V1125.9H2222.1V1178.5H2345.6V1178.5H2469.0V1125.9H2592.4V1125.9H2715.9V1125.9H2839.3V1178.5H2962.8V1125.9H3086.2V1178.5H3209.7V1178.5H3333.1V1125.9H3456.6V1178.5H3580.0V1125.9H3703.5V1125.9H3826.9V1178.5H3950.4" fill="none" stroke="#22C232" stroke-opacity="0.04" stroke-width="4.9"/>
+  <g filter="url(#glow)" opacity="0.55">
+    <circle cx="1920.0" cy="823.0" r="493.8" fill="none" stroke="#22C232" stroke-width="77.8"/>
+    <polygon points="1984.4,441.9 1839.5,887.4 1941.5,887.4 1871.7,1209.5 2091.8,739.8 1984.4,739.8 2054.2,441.9" fill="#22C232"/>
+  </g>
+  <polyline points="0.0,860.6 1716.0,860.6 1769.7,766.6 1823.4,941.1 1863.6,860.6" fill="none" stroke="url(#fade)" stroke-width="61.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="2038.1,860.6 3840.0,860.6" fill="none" stroke="url(#fade)" stroke-width="61.7" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <circle cx="1920.0" cy="823.0" r="493.8" fill="none" stroke="url(#g)" stroke-width="77.8"/>
+  <polygon points="1984.4,441.9 1839.5,887.4 1941.5,887.4 1871.7,1209.5 2091.8,739.8 1984.4,739.8 2054.2,441.9" fill="url(#g)" stroke="url(#g)" stroke-width="13.4" stroke-linejoin="round"/>
+</svg>

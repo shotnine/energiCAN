@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="5244" height="2950" viewBox="0 0 5244 2950">
+  <defs>
+    <radialGradient id="bg" cx="0.500" cy="0.5" r="0.9">
+      <stop offset="0" stop-color="#132313"/>
+      <stop offset="0.55" stop-color="#060B06"/>
+      <stop offset="1" stop-color="#000000"/>
+    </radialGradient>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="590.0" x2="0" y2="2360.0">
+      <stop offset="0" stop-color="#7CFF5B"/><stop offset="1" stop-color="#22C232"/>
+    </linearGradient>
+    <linearGradient id="gt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7CFF5B"/><stop offset="1" stop-color="#22C232"/>
+    </linearGradient>
+    <linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5244" y2="0">
+      <stop offset="0" stop-color="#22C232" stop-opacity="0"/>
+      <stop offset="0.25" stop-color="#22C232" stop-opacity="0.55"/>
+      <stop offset="0.500" stop-color="#7CFF5B" stop-opacity="1"/>
+      <stop offset="0.85" stop-color="#22C232" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#22C232" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="82.6"/>
+    </filter>
+  </defs>
+  <rect width="5244" height="2950" fill="url(#bg)"/>
+  <path d="M0,531.0V466.1H265.5V595.9H531.0V466.1H796.5V466.1H1062.0V595.9H1327.5V595.9H1593.0V466.1H1858.5V595.9H2124.0V466.1H2389.5V595.9H2655.0V595.9H2920.5V466.1H3186.0V466.1H3451.5V466.1H3717.0V595.9H3982.5V466.1H4248.0V595.9H4513.5V595.9H4779.0V466.1H5044.5V595.9H5310.0" fill="none" stroke="#22C232" stroke-opacity="0.07" stroke-width="8.9"/><path d="M0,2448.5V2525.2H354.0V2371.8H708.0V2525.2H1062.0V2371.8H1416.0V2525.2H1770.0V2525.2H2124.0V2371.8H2478.0V2371.8H2832.0V2371.8H3186.0V2525.2H3540.0V2371.8H3894.0V2525.2H4248.0V2525.2H4602.0V2371.8H4956.0V2525.2H5310.0" fill="none" stroke="#22C232" stroke-opacity="0.06" stroke-width="8.9"/><path d="M0,885.0V926.3H177.0V843.7H354.0V843.7H531.0V843.7H708.0V926.3H885.0V843.7H1062.0V926.3H1239.0V926.3H1416.0V843.7H1593.0V926.3H1770.0V843.7H1947.0V843.7H2124.0V926.3H2301.0V843.7H2478.0V843.7H2655.0V926.3H2832.0V843.7H3009.0V843.7H3186.0V926.3H3363.0V926.3H3540.0V843.7H3717.0V926.3H3894.0V843.7H4071.0V926.3H4248.0V926.3H4425.0V843.7H4602.0V843.7H4779.0V843.7H4956.0V926.3H5133.0V843.7H5310.0" fill="none" stroke="#22C232" stroke-opacity="0.04" stroke-width="8.9"/><path d="M0,2065.0V2017.8H221.2V2112.2H442.5V2112.2H663.8V2017.8H885.0V2112.2H1106.2V2017.8H1327.5V2017.8H1548.8V2112.2H1770.0V2017.8H1991.2V2017.8H2212.5V2112.2H2433.8V2017.8H2655.0V2017.8H2876.2V2112.2H3097.5V2112.2H3318.8V2017.8H3540.0V2112.2H3761.2V2017.8H3982.5V2112.2H4203.8V2112.2H4425.0V2017.8H4646.2V2017.8H4867.5V2017.8H5088.8V2112.2H5310.0" fill="none" stroke="#22C232" stroke-opacity="0.04" stroke-width="8.9"/>
+  <g filter="url(#glow)" opacity="0.55">
+    <circle cx="2622.0" cy="1475.0" r="885.0" fill="none" stroke="#22C232" stroke-width="139.5"/>
+    <polygon points="2737.4,792.0 2477.7,1590.4 2660.5,1590.4 2535.4,2167.6 2929.8,1325.9 2737.4,1325.9 2862.5,792.0" fill="#22C232"/>
+  </g>
+  <polyline points="0.0,1542.3 2256.5,1542.3 2352.7,1374.0 2448.8,1686.6 2521.0,1542.3" fill="none" stroke="url(#fade)" stroke-width="110.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="2833.6,1542.3 5244.0,1542.3" fill="none" stroke="url(#fade)" stroke-width="110.6" stroke-linecap="round" stroke-linejoin="round"/>
+  
+  <circle cx="2622.0" cy="1475.0" r="885.0" fill="none" stroke="url(#g)" stroke-width="139.5"/>
+  <polygon points="2737.4,792.0 2477.7,1590.4 2660.5,1590.4 2535.4,2167.6 2929.8,1325.9 2737.4,1325.9 2862.5,792.0" fill="url(#g)" stroke="url(#g)" stroke-width="24.0" stroke-linejoin="round"/>
+</svg>
