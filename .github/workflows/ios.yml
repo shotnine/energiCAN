@@ -57,6 +57,18 @@ jobs:
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/energiCAN.xcarchive" \
             DEVELOPMENT_TEAM="$TEAM_ID" MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -40
+          # Export re-signs with the entitlements already in the archived app, and an unsigned app
+          # has none, so sign it ad hoc with them first (the widget needs none).
+          APP="$RUNNER_TEMP/energiCAN.xcarchive/Products/Applications/energiCAN.app"
+          for x in "$APP"/PlugIns/*.appex; do [ -e "$x" ] && codesign --force --sign - "$x"; done
+          if grep -q '^ *CODE_SIGN_ENTITLEMENTS:' AppStore/project.yml; then
+            ENT="AppStore/$(sed -n 's/^ *CODE_SIGN_ENTITLEMENTS: *//p' AppStore/project.yml | head -1)"
+            codesign --force --sign - --entitlements "$ENT" "$APP"
+          else
+            codesign --force --sign - "$APP"
+          fi
+          echo "---- archived app entitlements ----"
+          codesign -d --entitlements - "$APP" 2>/dev/null || true
           # The archive is built unsigned: signing it here made Apple issue a new development
           # certificate on every run (the runner keeps none), until the account hit its limit.
           # The export below signs with Xcode's cloud-managed distribution certificate instead.

@@ -37,6 +37,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+        # CarPlay (Sources/energiCAN/CarPlay): driving-task entitlement, granted by Apple and on
+        # the App ID. ios.yml signs the archive ad hoc with this file so the export keeps it.
+        CODE_SIGN_ENTITLEMENTS: CarPlay.entitlements
 
   # Live Activity (Lock Screen / Dynamic Island). The xtool build includes it too (xtool.yml).
   energiCANWidget:
