@@ -53,6 +53,7 @@ struct SettingsView: View {
     @AppStorage("ride.showBlinkers") private var showBlinkers = true
     @AppStorage("ride.tripPage") private var tripPage = true
     @AppStorage("ride.tiltPage") private var tiltPage = true
+    @AppStorage(RideLayout.startPageKey) private var startPage = "speed"
     @AppStorage("ride.tilt3D") private var tilt3D = true
     @AppStorage("ride.throttleCorner") private var throttleCorner = "topTrailing"
     @AppStorage("ride.rpmCorner") private var rpmCorner = "off"
@@ -308,6 +309,9 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink("Arrange ride screen") { RideLayoutEditor() }
+                    Picker("Open on", selection: $startPage) {
+                        ForEach(RideLayout.startPages, id: \.0) { Text($0.1).tag($0.0) }
+                    }
                     Toggle("Trip page (swipe left)", isOn: $tripPage)
                     Toggle("Tilt page (swipe left)", isOn: $tiltPage)
                     if tiltPage { Toggle("3D bike on the tilt page", isOn: $tilt3D) }
@@ -330,6 +334,13 @@ struct SettingsView: View {
                     Text("Ride screen")
                 } footer: {
                     Text("Hold any block on the ride screen to rearrange it. Speed: the speedometer is read together with the turn signals, so both update about every 1.5 s; it matches the bike's dash, which reads about 3.5 % above true speed. The wheel sensors are within about 1 % of GPS but update less often. GPS works only while a ride is being recorded (Rides tab). You can also hold the speed on the ride screen to switch. Disc lock reminder: each time the key is turned on, the speed is replaced by a reminder until you tap it or start moving. Indicator age shows when the bike last reported, e.g. (1 s). Red means hard acceleration (50 kW or more, or 150 Wh/km or more).")
+                }
+                Section {
+                    NavigationLink("CarPlay screen") { CarPlaySettingsView() }
+                } header: {
+                    Text("CarPlay")
+                } footer: {
+                    Text("Choose the tabs, gauges and numbers CarPlay shows. CarPlay needs the TestFlight or App Store app; sideloaded builds can't use it.")
                 }
                 Section {
                     ForEach($batteryAlerts.alerts) { $a in

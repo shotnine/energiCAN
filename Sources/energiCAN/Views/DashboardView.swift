@@ -12,8 +12,9 @@ struct DashboardView: View {
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage("tabs.shown") private var tabsShown = AppTab.defaultShown
-    /// The ride screen's page, by id ("speed" is the dashboard).
-    @State private var ridePage = "speed"
+    /// The ride screen's page, by id ("speed" is the dashboard). Starts on the page chosen in
+    /// Settings → Ride screen → Open on ("last" = the page open when the app was last used).
+    @State private var ridePage = RideLayout.startPage()
     /// The edge the next page slides in from.
     @State private var ridePageEdge: Edge = .trailing
     /// A phone held sideways: one slim bar replaces the title and tab bars.
@@ -114,6 +115,7 @@ struct DashboardView: View {
                 userPickedMode = false
                 mode = (s == .ac || s == .dc) ? .charge : .ride
             }
+            .onChange(of: ridePage) { _, p in UserDefaults.standard.set(p, forKey: RideLayout.lastPageKey) }
             .onAppear {
                 guard autoCharge, fixedMode == nil, !userPickedMode else { return }
                 let s = charging.state.session
@@ -749,7 +751,6 @@ private struct RideDash: View {
     @Binding var edge: Edge
     /// How far the current page has been dragged sideways, and whether this drag is a page swipe.
     @State private var dragX: CGFloat = 0
-    @State private var swiping: Bool?
     /// Set when the phone is sideways: this view then fills the screen and scrolls by itself.
     var landscape: Extras? = nil
 
@@ -848,36 +849,23 @@ private struct RideDash: View {
             }
         }
         .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { v in
-                    let dx = v.translation.width, dy = v.translation.height
-                    if swiping == nil {
-                        // Decide once per drag: sideways is a page swipe, up and down is scrolling.
-                        // A drag on the 3D bike isn't a page swipe.
-                        swiping = !editingLayout && list.count > 1 && Date() > BikeTouch.until && abs(dx) > abs(dy) * 1.2
-                    }
-                    guard swiping == true else { return }
-                    let atEnd = (dx > 0 && index == 0) || (dx < 0 && index == list.count - 1)
-                    // Past the first or last page the page resists, like the system's.
-                    dragX = atEnd ? dx / (1 + abs(dx) / 60) : dx
-                }
-                .onEnded { v in
-                    defer { swiping = nil }
-                    guard swiping == true else { return }
-                    let dx = v.translation.width
-                    let flung = v.predictedEndTranslation.width
-                    let goNext = (dx < -80 || flung < -220) && index < list.count - 1
-                    let goBack = (dx > 80 || flung > 220) && index > 0
-                    if goNext || goBack {
-                        RidePager.go(to: list[index + (goNext ? 1 : -1)], forward: goNext, page: $page, edge: $edge) {
-                            dragX = 0
-                        }
-                    } else {
-                        withAnimation(RidePager.spring) { dragX = 0 }
-                    }
-                }
-        )
+        .modifier(PageSwipe(enabled: !editingLayout && list.count > 1,
+                            changed: { dx in
+                                let atEnd = (dx > 0 && index == 0) || (dx < 0 && index == list.count - 1)
+                                // Past the first or last page the page resists, like the system's.
+                                dragX = atEnd ? dx / (1 + abs(dx) / 60) : dx
+                            },
+                            ended: { dx, flung in
+                                let goNext = (dx < -80 || flung < -220) && index < list.count - 1
+                                let goBack = (dx > 80 || flung > 220) && index > 0
+                                if goNext || goBack {
+                                    RidePager.go(to: list[index + (goNext ? 1 : -1)], forward: goNext, page: $page, edge: $edge) {
+                                        dragX = 0
+                                    }
+                                } else {
+                                    withAnimation(RidePager.spring) { dragX = 0 }
+                                }
+                            }))
     }
 
     /// In landscape each page scrolls by itself; in portrait the whole screen already does.
@@ -2518,6 +2506,20 @@ enum RideLayout {
         var pairs = stored.split(separator: ",").map(String.init).filter { !$0.hasPrefix(id + "=") }
         pairs.append("\(id)=\(n)")
         return pairs.joined(separator: ",")
+    }
+
+    static let startPageKey = "ride.startPage"
+    static let lastPageKey = "ride.lastPage"
+    /// The choices for Settings → Ride screen → Open on, as (id, name).
+    static let startPages = [("speed", "Dashboard"), ("tilt", "Tilt page"), ("trip", "Trip page"),
+                             ("counters", "Trip counters page"), ("last", "Last page used")]
+
+    /// The page the ride screen opens on. A page that's turned off falls back to the dashboard
+    /// (RideDash shows "speed" for any page not in the list).
+    static func startPage() -> String {
+        let d = UserDefaults.standard
+        let pick = d.string(forKey: startPageKey) ?? "speed"
+        return pick == "last" ? (d.string(forKey: lastPageKey) ?? "speed") : pick
     }
 
     static func visiblePages(order: String, trip: Bool, counters: Bool, tilt: Bool) -> [String] {

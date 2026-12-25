@@ -2,22 +2,43 @@
 import CarPlay
 import UIKit
 
-/// The CarPlay screen: one information template that shows the ride numbers, switches to the
-/// charge numbers while plugged in, and says how to connect when there's no bike data.
-/// Alerts (CPAlertTemplate) come up for a forgotten turn signal and for the rider's battery % alerts.
+/// The CarPlay screen: a tab bar with Ride, Trip and Charge lists (each can be turned off in
+/// Settings → CarPlay screen). Each list has drawn gauge cards on top (iOS 26) and text rows
+/// below, every one of them optional. Without bike data each tab says how to connect.
+/// A Connect / Disconnect button sits at the top right. Alerts (CPAlertTemplate) come up for a
+/// forgotten turn signal and for the rider's battery % alerts.
 ///
-/// CarPlay only lets "driving task" apps use Apple's templates (no custom drawing), and it only
-/// connects this scene when the app is signed with the com.apple.developer.carplay-driving-task
-/// entitlement, which Apple grants on request. Without it this code never runs.
+/// CarPlay only lets "driving task" apps use Apple's templates (no custom drawing in the view),
+/// so the gauges are images drawn by CarPlayArt and shown in list cards. The scene only connects
+/// when the app is signed with the com.apple.developer.carplay-driving-task entitlement.
 /// The scene is declared in Support/Info.plist (UIApplicationSceneManifest → CarPlay role).
 @MainActor
 @objc(EnergiCANCarPlaySceneDelegate)
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interface: CPInterfaceController?
-    private var info: CPInformationTemplate?
     private var timer: Timer?
-    private var lastContent: CarPlayContent?
-    private var lastPush: TimeInterval = 0
+
+    /// One tab's list and what it showed last.
+    private final class TabState {
+        let tab: CarPlayItems.Tab
+        let template: CPListTemplate
+        var page: CarPlayPage?
+        var cardRow: CPListImageRowItem?
+        /// CPListImageRowItemCardElement on iOS 26 (held as AnyObject so the class builds for iOS 17).
+        var cardElements: [String: (card: CarPlayPage.Card, element: AnyObject)] = [:]
+        var rows: [String: CPListItem] = [:]
+        var lastPush: TimeInterval = 0
+        var button: String?
+        init(tab: CarPlayItems.Tab, template: CPListTemplate) {
+            self.tab = tab
+            self.template = template
+        }
+    }
+    private var tabs: [TabState] = []
+    private var shownTabs: [CarPlayItems.Tab] = []
+    private var cardsOn = false
+    private var lastMode: CarPlayMode?
+    private var lastBlinker: AppModel.Blinker = .off
 
     private var alert: CPAlertTemplate?
     private var alertKind: AlertKind?
@@ -32,13 +53,21 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         interface = interfaceController
         // Don't replay a battery alert that already fired before CarPlay connected.
         lastBatteryMessage = AppModel.shared.batteryAlerts.message
-        let content = CarPlayContent.make(AppModel.shared)
-        let t = CPInformationTemplate(title: "energiCAN", layout: .twoColumn,
-                                      items: content.items, actions: actions(for: content))
-        info = t
-        lastContent = content
-        lastPush = Date().timeIntervalSince1970
-        interfaceController.setRootTemplate(t, animated: false, completion: nil)
+
+        // Crash guard for the gauge cards: the flag is set while they're first shown and cleared
+        // a few seconds later. Still set at the next connect means CarPlay went down with them.
+        let d = UserDefaults.standard
+        if d.bool(forKey: CarPlayItems.cardsGuardKey) {
+            d.set(true, forKey: CarPlayItems.cardsBlockedKey)
+            d.set(false, forKey: CarPlayItems.cardsGuardKey)
+        }
+        buildRoot()
+        if cardsOn {
+            d.set(true, forKey: CarPlayItems.cardsGuardKey)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                UserDefaults.standard.set(false, forKey: CarPlayItems.cardsGuardKey)
+            }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
@@ -49,36 +78,147 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         timer?.invalidate()
         timer = nil
         interface = nil
-        info = nil
+        tabs = []
         alert = nil
         alertKind = nil
-        lastContent = nil
+        lastMode = nil
+    }
+
+    private static var cardsAvailable: Bool {
+        if #available(iOS 26.0, *) { return CarPlayItems.cardsWanted && !CarPlayItems.cardsBlocked }
+        return false
+    }
+
+    /// Makes the tab bar (or a single list) from the tabs turned on in Settings.
+    private func buildRoot() {
+        guard let interface else { return }
+        shownTabs = CarPlayItems.tabs
+        cardsOn = Self.cardsAvailable
+        tabs = shownTabs.map { tab in
+            let t = CPListTemplate(title: tab.name, sections: [])
+            t.tabTitle = tab.name
+            t.tabImage = UIImage(systemName: tab.symbol)
+            return TabState(tab: tab, template: t)
+        }
+        lastMode = CarPlayContent.mode(AppModel.shared)
+        for s in tabs { fill(s, force: true) }
+        let root: CPTemplate = tabs.count > 1
+            ? CPTabBarTemplate(templates: tabs.map(\.template))
+            : tabs[0].template
+        interface.setRootTemplate(root, animated: false, completion: nil)
     }
 
     // MARK: Refresh
 
-    /// Runs every second. The screen changes at most every 2 s (CarPlay throttles template updates),
-    /// at once when the screen switches between riding, charging and not connected.
+    /// Runs every second. A tab changes at most every 2 s (CarPlay throttles template updates),
+    /// at once when it changes shape, the bike starts or stops charging, or a turn signal changes.
     private func refresh() {
         let model = AppModel.shared
-        let content = CarPlayContent.make(model)
-        let now = Date().timeIntervalSince1970
-        if content != lastContent, let info,
-           content.mode != lastContent?.mode || now - lastPush >= 2 {
-            info.items = content.items
-            if content.mode != lastContent?.mode || content.canConnect != lastContent?.canConnect {
-                info.actions = actions(for: content)
-            }
-            lastContent = content
-            lastPush = now
+        if CarPlayItems.tabs != shownTabs || Self.cardsAvailable != cardsOn {
+            buildRoot()
+        } else {
+            let mode = CarPlayContent.mode(model)
+            let urgent = mode != lastMode || model.blinker != lastBlinker
+            lastMode = mode
+            lastBlinker = model.blinker
+            for s in tabs { fill(s, urgent: urgent) }
         }
-        updateAlerts(model, now: now)
+        updateAlerts(model, now: Date().timeIntervalSince1970)
     }
 
-    private func actions(for c: CarPlayContent) -> [CPTextButton] {
-        guard c.mode == .offline, c.canConnect else { return [] }
-        return [CPTextButton(title: "Connect", textStyle: .confirm) { _ in
-            MainActor.assumeIsolated { _ = AppModel.shared.transport.reconnectLast() }
+    private func fill(_ s: TabState, force: Bool = false, urgent: Bool = false) {
+        let model = AppModel.shared
+        let page = CarPlayContent.page(s.tab, model, cards: cardsOn)
+        updateButton(s)
+        let now = Date().timeIntervalSince1970
+        guard force || page != s.page else { return }
+        let reshape = force || page.layout != s.page?.layout
+        guard reshape || urgent || now - s.lastPush >= 2 else { return }
+        if reshape { rebuild(s, page) } else { update(s, page) }
+        s.page = page
+        s.lastPush = now
+    }
+
+    /// New sections: the card row (if any cards), then the text rows.
+    private func rebuild(_ s: TabState, _ page: CarPlayPage) {
+        var sections: [CPListSection] = []
+        s.cardElements = [:]
+        s.cardRow = nil
+        if #available(iOS 26.0, *), !page.cards.isEmpty {
+            let elements = page.cards.map { card -> CPListImageRowItemCardElement in
+                let e = cardElement(card)
+                s.cardElements[card.id] = (card, e)
+                return e
+            }
+            let row = CPListImageRowItem(text: nil, cardElements: elements, allowsMultipleLines: true)
+            s.cardRow = row
+            sections.append(CPListSection(items: [row]))
+        }
+        s.rows = [:]
+        let items = page.rows.map { r -> CPListItem in
+            let item = CPListItem(text: r.title, detailText: r.detail)
+            s.rows[r.id] = item
+            return item
+        }
+        if !items.isEmpty { sections.append(CPListSection(items: items)) }
+        s.template.updateSections(sections)
+    }
+
+    /// Same shape: change only the text and the cards whose numbers moved.
+    private func update(_ s: TabState, _ page: CarPlayPage) {
+        let old = Dictionary(uniqueKeysWithValues: (s.page?.rows ?? []).map { ($0.id, $0) })
+        for r in page.rows where old[r.id] != r {
+            guard let item = s.rows[r.id] else { continue }
+            item.setText(r.title)
+            item.setDetailText(r.detail)
+        }
+        if #available(iOS 26.0, *), let row = s.cardRow {
+            var changed = false
+            let elements: [CPListImageRowItemElement] = page.cards.map { card in
+                if let have = s.cardElements[card.id], have.card == card, let e = have.element as? CPListImageRowItemElement { return e }
+                changed = true
+                let e = cardElement(card)
+                s.cardElements[card.id] = (card, e)
+                return e
+            }
+            if changed { row.elements = elements }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func cardElement(_ card: CarPlayPage.Card) -> CPListImageRowItemCardElement {
+        let size = CPListImageRowItemCardElement.maximumFullHeightImageSize
+        let scale = interface?.carTraitCollection.displayScale ?? 2
+        let image = card.art.image(size: size.width > 0 ? size : CGSize(width: 160, height: 160), scale: scale)
+        return CPListImageRowItemCardElement(image: image, showsImageFullHeight: true,
+                                             title: card.title, subtitle: nil,
+                                             tintColor: UIColor(white: 0.12, alpha: 1))
+    }
+
+    /// Connect while there's a remembered dongle and nothing connected; Disconnect while
+    /// connecting or connected. Hidden in a demo and when turned off in Settings.
+    private func updateButton(_ s: TabState) {
+        let model = AppModel.shared
+        let t = model.transport
+        var title: String?
+        if CarPlayItems.connectButton, model.demo == nil {
+            switch t.state {
+            case .idle, .unknown: title = t.hasRememberedDevice ? "Connect" : nil
+            case .scanning, .connecting, .discovering, .ready: title = "Disconnect"
+            case .poweredOff, .unauthorized, .unsupported: title = nil
+            }
+        }
+        guard title != s.button else { return }
+        s.button = title
+        guard let title else {
+            s.template.trailingNavigationBarButtons = []
+            return
+        }
+        s.template.trailingNavigationBarButtons = [CPBarButton(title: title) { _ in
+            MainActor.assumeIsolated {
+                let t = AppModel.shared.transport
+                if title == "Connect" { _ = t.reconnectLast() } else { t.disconnect() }
+            }
         }]
     }
 
@@ -136,99 +276,6 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         alert = nil
         alertKind = nil
         interface?.dismissTemplate(animated: true, completion: nil)
-    }
-}
-
-/// What the CarPlay information template shows, compared between refreshes so unchanged
-/// numbers don't cause an update.
-struct CarPlayContent: Equatable {
-    enum Mode { case offline, riding, charging }
-    var mode: Mode
-    var rows: [Row]
-    var canConnect = false
-
-    struct Row: Equatable {
-        var title: String
-        var detail: String
-    }
-
-    var items: [CPInformationItem] { rows.map { CPInformationItem(title: $0.title, detail: $0.detail) } }
-
-    @MainActor
-    static func make(_ model: AppModel) -> CarPlayContent {
-        let d = UserDefaults.standard
-        let miles = d.bool(forKey: "useMiles")
-        let fahrenheit = d.bool(forKey: "useFahrenheit")
-        let s = model.signals
-        let live = model.dashboardStreaming || model.demo != nil
-
-        guard live else {
-            let t = model.transport
-            let status: String = switch t.state {
-            case .poweredOff: "Bluetooth is off"
-            case .unauthorized: "Bluetooth not allowed"
-            case .unsupported: "No Bluetooth"
-            case .scanning: "Looking for the dongle…"
-            case .connecting, .discovering: "Connecting…"
-            case .ready: "Starting…"
-            case .unknown, .idle: "Not connected"
-            }
-            return CarPlayContent(mode: .offline, rows: [
-                Row(title: "Bike", detail: status),
-                Row(title: "To connect", detail: t.hasRememberedDevice
-                    ? "Tap Connect, or open energiCAN on your phone."
-                    : "Open energiCAN on your phone and pick your dongle."),
-            ], canConnect: t.hasRememberedDevice && (t.state == .idle || t.state == .unknown))
-        }
-
-        func temp(_ role: SignalRole) -> String? {
-            s.value(for: role).map { Units.temperature($0, fahrenheit: fahrenheit) }
-        }
-        let soc = s.value(for: .soc).map { "\(Int($0.rounded())) %" }
-        let kWh = model.remainingKWh.map { String(format: "%.1f kWh", $0) }
-        let battery = [soc, kWh].compactMap { $0 }.joined(separator: " · ")
-        let spread: String? = {
-            guard let lo = s.value(for: .cellMin), let hi = s.value(for: .cellMax) else { return nil }
-            return String(format: "%.0f mV", (hi - lo) * 1000)
-        }()
-
-        var rows: [Row] = []
-        func add(_ title: String, _ detail: String?) {
-            if let detail, !detail.isEmpty { rows.append(Row(title: title, detail: detail)) }
-        }
-
-        let session = model.charging.state.session
-        if session == .ac || session == .dc {
-            let eta = model.charging.eta
-            let kW = eta?.kW ?? s.value(for: .chargePower)
-            add("Charging", (session == .dc ? "DC" : "AC") + (kW.map { String(format: " · %.1f kW", $0) } ?? ""))
-            add("Battery", battery)
-            if let eta {
-                let f = DateFormatter()
-                f.timeStyle = .short
-                f.dateStyle = .none
-                let h = eta.minutes / 60, m = eta.minutes % 60
-                let left = h > 0 ? "\(h) h \(m) min" : "\(m) min"
-                add("\(eta.targetPct) % at", "\(f.string(from: eta.finish)) (\(left))")
-            }
-            add("Battery temp", temp(.batteryTemp))
-            add("Cell spread", spread)
-            return CarPlayContent(mode: .charging, rows: rows)
-        }
-
-        add("Battery", battery)
-        if let r = model.displayRangeKm {
-            let v = Int((miles ? r / 1.609344 : r).rounded())
-            add(d.bool(forKey: "range.conservative") ? "Range (safe)" : "Range", "\(v) \(miles ? "mi" : "km")")
-        }
-        if let p = model.currentPowerKW {
-            add(p < 0 ? "Regen" : "Power", String(format: "%.1f kW", abs(p)))
-        }
-        add("Battery temp", temp(.batteryTemp))
-        add("Motor temp", temp(.motorTemp))
-        add("Cell spread", spread)
-        if model.demo != nil { add("Demo", "Simulated bike") }
-        return CarPlayContent(mode: .riding, rows: rows)
     }
 }
 #endif
