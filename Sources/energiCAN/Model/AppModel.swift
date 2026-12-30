@@ -141,6 +141,7 @@ final class AppModel: ObservableObject {
         }
         if f.id == 0x109, f.data.count >= 2 {
             throttlePct = Double(UInt16(f.data[0]) | UInt16(f.data[1]) << 8) / 10
+            throttleTime = f.time
         }
         if f.id == 0x104, f.data.count >= 8 {
             // Bits 47-61: motor rpm / 4.
@@ -216,6 +217,11 @@ final class AppModel: ObservableObject {
     }
     /// Throttle position (0x109) and delivered motor torque (0x02C).
     private(set) var throttlePct: Double?
+    private var throttleTime: TimeInterval = 0
+    /// Throttle only while 0x109 is recent. It's read in turn with other groups, so allow 10 s.
+    var freshThrottlePct: Double? {
+        Date().timeIntervalSince1970 - throttleTime <= 10 ? throttlePct : nil
+    }
     /// Motor speed from 0x104.
     private(set) var motorRpm: Double?
     private(set) var torqueNm: Double?
@@ -315,7 +321,8 @@ final class AppModel: ObservableObject {
             if p > peakPowerKW { peakPowerKW = p }
             if -p > peakRegenKW { peakRegenKW = -p }
         }
-        rides.tick(powerKW: currentPowerKW, soc: signals.value(for: .soc), bikeSpeedKmh: bikeSpeedKmh)
+        rides.tick(powerKW: currentPowerKW, soc: signals.value(for: .soc), bikeSpeedKmh: bikeSpeedKmh,
+                   throttlePct: freshThrottlePct)
         if needsLockCheck, (currentSpeedKmh ?? 0) > 3 { needsLockCheck = false }
         let b = blinker
         var toggled = false

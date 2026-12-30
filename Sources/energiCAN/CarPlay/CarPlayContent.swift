@@ -13,12 +13,14 @@ struct CarPlayPage: Equatable {
         var id: String
         var title: String
         var detail: String
+        /// Tapping it starts or finishes a ride.
+        var tappable = false
     }
     var cards: [Card] = []
     var rows: [Row] = []
 
     /// What decides the list's shape: a change here rebuilds the sections, anything else updates in place.
-    var layout: [String] { cards.map { "c:" + $0.id } + rows.map { "r:" + $0.id } }
+    var layout: [String] { cards.map { "c:" + $0.id } + rows.map { ($0.tappable ? "b:" : "r:") + $0.id } }
 }
 
 enum CarPlayMode: Equatable { case offline, riding, charging }
@@ -44,8 +46,27 @@ enum CarPlayContent {
         }
     }
 
+    /// Finishing a ride takes two taps: the first arms it until this time.
+    private static var finishArmedUntil: TimeInterval = 0
+    static var finishArmed: Bool { Date().timeIntervalSince1970 < finishArmedUntil }
+
+    /// The Start / Finish row was tapped.
+    static func rideButtonTapped(_ model: AppModel) {
+        let soc = model.signals.value(for: .soc)
+        if model.rides.active == nil {
+            finishArmedUntil = 0
+            model.rides.start(soc: soc)
+        } else if finishArmed {
+            finishArmedUntil = 0
+            model.rides.stop(soc: soc)
+        } else {
+            finishArmedUntil = Date().timeIntervalSince1970 + 10
+        }
+    }
+
     static func page(_ tab: CarPlayItems.Tab, _ model: AppModel, cards: Bool) -> CarPlayPage {
-        guard mode(model) != .offline else {
+        // A recorded ride stays up through a dropped connection.
+        guard mode(model) != .offline || (tab == .journey && model.rides.active != nil) else {
             let t = model.transport
             return CarPlayPage(rows: [
                 .init(id: "status", title: "Bike", detail: status(t)),
@@ -57,17 +78,22 @@ enum CarPlayContent {
         }
         var page = CarPlayPage()
         let f = Facts(model)
-        for item in CarPlayItems.items(tab) where CarPlayItems.isOn(tab, item.id) {
+        for item in CarPlayItems.items(tab) {
             if item.card {
-                guard cards, let art = f.card(tab, item.id) else { continue }
+                guard cards, CarPlayItems.isOn(tab, item.id), let art = f.card(tab, item.id) else { continue }
                 page.cards.append(.init(id: item.id, title: f.cardTitle(tab, item.id), art: art))
-            } else if let detail = f.row(tab, item.id) {
-                page.rows.append(.init(id: item.id, title: f.rowTitle(tab, item.id), detail: detail))
+            } else if CarPlayItems.rowShown(tab, item.id, cards: cards), let detail = f.row(tab, item.id) {
+                page.rows.append(.init(id: item.id, title: f.rowTitle(tab, item.id), detail: detail,
+                                       tappable: item.id == "rideButton"))
             }
         }
         if model.demo != nil { page.rows.append(.init(id: "demo", title: "Demo", detail: "Simulated bike")) }
-        if tab == .charge, mode(model) != .charging {
-            page.rows.insert(.init(id: "plug", title: "Charging", detail: "Not plugged in"), at: 0)
+        if tab == .journey, model.rides.active == nil, !CarPlayItems.isOn(tab, "rideButton") {
+            page.rows.insert(.init(id: "noRide", title: "No ride recording",
+                                   detail: "Start one in energiCAN on your phone."), at: 0)
+        }
+        if page.cards.isEmpty, page.rows.isEmpty {
+            page.rows.append(.init(id: "empty", title: "Nothing to show yet", detail: "Waiting for the bike's data."))
         }
         return page
     }
@@ -98,44 +124,64 @@ private struct Facts {
     func dist(_ km: Double?, decimals: Int = 0) -> String? {
         km.map { String(format: "%.\(decimals)f \(distUnit)", miles ? $0 / 1.609344 : $0) }
     }
-    func temp(_ role: SignalRole) -> String? { s.value(for: role).map { Units.temperature($0, fahrenheit: fahrenheit) } }
+    /// Values the bike hasn't sent for 3 minutes (a full read-round takes about one) are left out.
+    static let maxAge: TimeInterval = 180
+    func fresh(_ role: SignalRole) -> Double? { s.freshValue(for: role, maxAge: Self.maxAge) }
+    func fresh(named name: String) -> Double? {
+        guard let def = s.signals.first(where: { $0.name == name }), let r = s.readings[def.id],
+              Date().timeIntervalSince1970 - r.time <= Self.maxAge else { return nil }
+        return r.value
+    }
+    func temp(_ role: SignalRole) -> String? { fresh(role).map { Units.temperature($0, fahrenheit: fahrenheit) } }
     func cons(_ kWhPer100km: Double?) -> String? {
         kWhPer100km.map { String(format: "%.1f kWh/100 \(distUnit)", miles ? $0 * 1.609344 : $0) }
     }
 
-    var soc: Double? { s.value(for: .soc) }
+    var soc: Double? { fresh(.soc) }
+    var energyLeft: Double? { soc == nil ? nil : model.remainingKWh }
+    var rangeKm: Double? { soc == nil ? nil : model.displayRangeKm }
     var batteryText: String? {
         let a = soc.map { "\(Int($0.rounded())) %" }
-        let b = model.remainingKWh.map { String(format: "%.1f kWh", $0) }
+        let b = energyLeft.map { String(format: "%.1f kWh", $0) }
         let t = [a, b].compactMap { $0 }.joined(separator: " · ")
         return t.isEmpty ? nil : t
     }
-    var speed: Double? { model.currentSpeedKmh.map { miles ? $0 / 1.609344 : $0 } }
     var spread: String? {
-        guard let lo = s.value(for: .cellMin), let hi = s.value(for: .cellMax) else { return nil }
+        guard let lo = fresh(.cellMin), let hi = fresh(.cellMax) else { return nil }
         return String(format: "%.0f mV", (hi - lo) * 1000)
     }
-    var chargeKW: Double? { model.charging.eta?.kW ?? s.value(for: .chargePower) }
-    var instant: Double? {
-        guard let p = model.currentPowerKW, let v = model.currentSpeedKmh, v > 5 else { return nil }
-        return p * 1000 / v / 10
+    var chargeKW: Double? { model.charging.eta?.kW ?? fresh(.chargePower) }
+    var ride: Ride? { model.rides.active }
+    func pct(_ v: Double?) -> String? { v.map { String(format: "%.0f %%", $0) } }
+    /// "12 % · 2.31 kWh" since the ride started, either half on its own if that's all there is.
+    var rideUsed: String? {
+        let a = pct(ride?.socUsed.map { max(0, $0) }), b = ride?.energyKWh.map { String(format: "%.2f kWh", $0) }
+        let t = [a, b].compactMap { $0 }.joined(separator: " · ")
+        return t.isEmpty ? nil : t
     }
     var socTint: CarPlayArt.Tint { (soc ?? 100) <= 15 ? .hot : (soc ?? 100) <= 30 ? .high : .drive }
+
+    var rangeTitle: String { UserDefaults.standard.bool(forKey: "range.conservative") ? "Range (safe)" : "Range" }
 
     // MARK: Cards
 
     func cardTitle(_ tab: CarPlayItems.Tab, _ id: String) -> String {
         switch id {
-        case "speed": "Speed"
         case "battery": "Battery"
-        case "power": tab == .charge ? "Charging" : "Power"
-        case "lean": "Lean"
+        case "power": "Charging"
+        case "rangeCard": rangeTitle
         case "signals": switch model.blinker {
             case .left: "Left signal"
             case .right: "Right signal"
             case .hazard: "Hazards"
             case .off: "Signals"
         }
+        case "modeCard": "Mode"
+        case "energyCard": "Energy left"
+        case "rideDistCard": "Distance"
+        case "rideUsedCard": "Battery used"
+        case "rideAvgCard": "Average use"
+        case "rideSpeedCard": "Average speed"
         case "graph": "Consumption"
         case "avgCard": "Trip average"
         default: id
@@ -144,21 +190,42 @@ private struct Facts {
 
     func card(_ tab: CarPlayItems.Tab, _ id: String) -> CarPlayArt? {
         switch (tab, id) {
-        case (_, "speed"):
-            return .number(speed.map { "\(Int($0.rounded()))" } ?? "–", unit: speedUnit, tint: .white)
         case (_, "battery"):
             return .bar(soc.map { $0 / 100 }, value: soc.map { "\(Int($0.rounded()))" } ?? "–", unit: "%", tint: socTint)
         case (.charge, "power"):
             guard charging else { return nil }
             return .bar(chargeKW.map { $0 / (model.charging.state.session == .dc ? 25 : 12) },
                         value: chargeKW.map { String(format: "%.1f", $0) } ?? "–", unit: "kW", tint: .drive)
-        case (_, "power"):
-            return .power(model.currentPowerKW, driveMax: 110, regenMax: 30, unit: "kW")
-        case (_, "lean"):
-            return .lean(model.freshTilt?.roll)
+        case (_, "rangeCard"):
+            return .number(rangeKm.map { "\(Int((miles ? $0 / 1.609344 : $0).rounded()))" } ?? "–", unit: distUnit, tint: .white)
         case (_, "signals"):
             let b = model.blinker
             return .signals(left: b == .left || b == .hazard, right: b == .right || b == .hazard)
+        case (_, "modeCard"):
+            let m = model.rideModes
+            let tint: CarPlayArt.Tint = switch m.rideMap {
+            case 1: .high
+            case 2: .drive
+            case 3: .regen
+            default: .white
+            }
+            return .number(m.rideName ?? "–", unit: m.regenName.map { "Regen \($0)" } ?? "", tint: tint)
+        case (_, "energyCard"):
+            return .number(energyLeft.map { String(format: "%.1f", $0) } ?? "–", unit: "kWh", tint: socTint)
+        case (_, "rideDistCard"):
+            guard let r = ride else { return nil }
+            return .number(String(format: "%.1f", miles ? r.distanceKm / 1.609344 : r.distanceKm), unit: distUnit, tint: .white)
+        case (_, "rideUsedCard"):
+            guard let r = ride else { return nil }
+            return .number(r.socUsed.map { "\(Int(max(0, $0).rounded()))" } ?? "–", unit: "%", tint: .high)
+        case (_, "rideAvgCard"):
+            guard let r = ride else { return nil }
+            return .number(r.whPerKm.map { String(format: "%.0f", miles ? $0 * 1.609344 : $0) } ?? "–",
+                           unit: "Wh/\(distUnit)", tint: .drive)
+        case (_, "rideSpeedCard"):
+            guard let r = ride else { return nil }
+            return .number(r.plausibleAvgMovingSpeedKmh.map { "\(Int((miles ? $0 / 1.609344 : $0).rounded()))" } ?? "–",
+                           unit: speedUnit, tint: .white)
         case (_, "graph"):
             return .graph(model.trip.graph.map { miles ? $0 * 1.609344 : $0 }, label: "kWh/100 \(distUnit)")
         case (_, "avgCard"):
@@ -175,21 +242,27 @@ private struct Facts {
         switch id {
         case "mode": "Mode"
         case "signal": "Turn signal"
-        case "angles": "Lean / pitch"
-        case "range": UserDefaults.standard.bool(forKey: "range.conservative") ? "Range (safe)" : "Range"
-        case "speedText": "Speed"
+        case "range": rangeTitle
         case "batteryText": "Battery"
-        case "powerText": (model.currentPowerKW ?? 0) < 0 ? "Regen" : "Power"
+        case "batteryTempLow": "Battery temp (low)"
+        case "inverterTemp": "Inverter temp"
+        case "aux12": "12 V supply"
+        case "rideDist": "Distance"
+        case "rideUsed": "Battery used"
+        case "rideAvg": "Average consumption"
+        case "rideThrottle": "Average throttle"
+        case "rideRegen": "Recovered by regen"
+        case "rideButton":
+            ride == nil ? "Start ride" : CarPlayContent.finishArmed ? "Tap again to finish" : "Finish ride"
         case "tripDist": "Trip"
         case "odometer": "Odometer"
-        case "batteryTemp": "Battery temp"
+        case "batteryTemp": tab == .charge ? "Battery temp (high)" : "Battery temp"
         case "motorTemp": "Motor temp"
         case "spread": "Cell spread"
         case "thisRide": "This ride"
         case "sinceCharge": "Since charge"
         case "lastRide": "Last ride"
         case "avg": "Average"
-        case "now": "Now"
         case "rideTime": "Ride time"
         case "topSpeed": "Top speed"
         case "avgSpeed": "Average speed"
@@ -214,18 +287,29 @@ private struct Facts {
             case .right: "Right"
             case .hazard: "Hazards"
             }
-        case "angles":
-            guard let tilt = model.freshTilt else { return nil }
-            let side = tilt.roll > 0.5 ? " right" : tilt.roll < -0.5 ? " left" : ""
-            return String(format: "%.0f°%@ · pitch %.0f°", abs(tilt.roll), side, tilt.pitch)
         case "range":
-            return dist(model.displayRangeKm)
-        case "speedText":
-            return speed.map { "\(Int($0.rounded())) \(speedUnit)" }
+            return dist(rangeKm)
         case "batteryText":
             return batteryText
-        case "powerText":
-            return model.currentPowerKW.map { String(format: "%.1f kW", abs($0)) }
+        case "batteryTempLow":
+            return temp(.batteryTempLow)
+        case "inverterTemp":
+            return fresh(named: "Inverter IGBT temp").map { Units.temperature($0, fahrenheit: fahrenheit) }
+        case "aux12":
+            return fresh(named: "12 V supply").map { String(format: "%.1f V", $0) }
+        case "rideDist":
+            return dist(ride?.distanceKm, decimals: 1)
+        case "rideUsed":
+            return rideUsed
+        case "rideAvg":
+            return ride?.whPerKm.map { Units.efficiency($0, miles: miles) }
+        case "rideThrottle":
+            return pct(ride?.avgThrottlePct)
+        case "rideRegen":
+            return ride?.regenKWh.map { String(format: "%.2f kWh", $0) }
+        case "rideButton":
+            return ride == nil ? "Records distance, battery use and averages from here"
+                               : "Saves it to Rides on your phone"
         case "tripDist":
             return dist(t.trip(odo), decimals: 1)
         case "odometer":
@@ -244,8 +328,6 @@ private struct Facts {
             return dist(t.lastRideKm, decimals: 1)
         case "avg":
             return cons(t.avgKWhPer100(odo))
-        case "now":
-            return cons(instant)
         case "rideTime":
             guard let r = model.rides.active else { return nil }
             let m = Int(Date().timeIntervalSince(r.start) / 60)

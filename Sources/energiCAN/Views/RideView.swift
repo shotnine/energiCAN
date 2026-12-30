@@ -13,13 +13,14 @@ private struct RidesCSV: Transferable {
         let d = miles ? 0.621371 : 1.0
         let u = miles ? "mi" : "km"
         func f(_ v: Double?, _ fmt: String) -> String { v.map { String(format: fmt, $0) } ?? "" }
-        var out = "start,end,duration_min,moving_min,distance_\(u),avg_moving_speed_\(u)h,max_speed_\(u)h,energy_kwh,regen_kwh,wh_per_\(u),soc_start,soc_end\n"
+        var out = "start,end,duration_min,moving_min,distance_\(u),avg_moving_speed_\(u)h,max_speed_\(u)h,energy_kwh,regen_kwh,wh_per_\(u),soc_start,soc_end,avg_throttle_pct\n"
         for r in rides.sorted(by: { $0.start < $1.start }) {
             out += [iso.string(from: r.start), iso.string(from: r.end),
                     f(r.duration / 60, "%.1f"), f(r.movingSeconds / 60, "%.1f"),
                     f(r.distanceKm * d, "%.2f"), f(r.plausibleAvgMovingSpeedKmh.map { $0 * d }, "%.1f"),
                     f(r.maxSpeedKmh * d, "%.1f"), f(r.energyKWh, "%.3f"), f(r.regenKWh, "%.3f"),
                     f(r.whPerKm.map { $0 / d }, "%.0f"), f(r.socStart, "%.1f"), f(r.socEnd, "%.1f"),
+                    f(r.avgThrottlePct, "%.0f"),
             ].joined(separator: ",") + "\n"
         }
         return out
@@ -168,6 +169,7 @@ private struct RideDetail: View {
             LabeledContent("Distance", value: Units.distance(ride.distanceKm, miles: useMiles))
             LabeledContent("Average moving speed", value: ride.plausibleAvgMovingSpeedKmh.map { Units.speed($0, miles: useMiles) } ?? "–")
             LabeledContent("Top speed", value: Units.speed(ride.maxSpeedKmh, miles: useMiles))
+            if let t = ride.avgThrottlePct { LabeledContent("Average throttle", value: String(format: "%.0f %%", t)) }
             if let e = ride.energyKWh { LabeledContent("Net energy", value: String(format: "%.2f kWh", e)) }
             if let r = ride.regenKWh { LabeledContent("Regenerated", value: String(format: "%.2f kWh", r)) }
             if let w = ride.whPerKm { LabeledContent("Efficiency", value: Units.efficiency(w, miles: useMiles)) }

@@ -2,7 +2,7 @@
 import CarPlay
 import UIKit
 
-/// The CarPlay screen: a tab bar with Ride, Trip and Charge lists (each can be turned off in
+/// The CarPlay screen: a tab bar with Ride, Journey, Trip and Battery lists (each can be turned off in
 /// Settings → CarPlay screen). Each list has drawn gauge cards on top (iOS 26) and text rows
 /// below, every one of them optional. Without bike data each tab says how to connect.
 /// A Connect / Disconnect button sits at the top right. Alerts (CPAlertTemplate) come up for a
@@ -37,8 +37,27 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var tabs: [TabState] = []
     private var shownTabs: [CarPlayItems.Tab] = []
     private var cardsOn = false
-    private var lastMode: CarPlayMode?
-    private var lastBlinker: AppModel.Blinker = .off
+    /// Things that happen rather than numbers that drift: a change here shows at once.
+    private struct Events: Equatable {
+        var mode: CarPlayMode
+        var blinker: AppModel.Blinker
+        var rideMap: Int?
+        var regenMap: Int?
+        var recording: Bool
+        var finishArmed: Bool
+        @MainActor init(_ m: AppModel) {
+            mode = CarPlayContent.mode(m)
+            blinker = m.blinker
+            rideMap = m.rideModes.rideMap
+            regenMap = m.rideModes.regenMap
+            recording = m.rides.active != nil
+            finishArmed = CarPlayContent.finishArmed
+        }
+    }
+    private var lastEvents: Events?
+    /// Apple's CarPlay Developer Guide: driving task apps must not periodically refresh data items
+    /// more than once every 10 seconds.
+    private static let refreshInterval: TimeInterval = 10
 
     private var alert: CPAlertTemplate?
     private var alertKind: AlertKind?
@@ -81,7 +100,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         tabs = []
         alert = nil
         alertKind = nil
-        lastMode = nil
+        lastEvents = nil
     }
 
     private static var cardsAvailable: Bool {
@@ -89,10 +108,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         return false
     }
 
+    /// CarPlay throws an exception for more tabs than it allows the app.
+    private static var wantedTabs: [CarPlayItems.Tab] {
+        Array(CarPlayItems.tabs.prefix(max(1, CPTabBarTemplate.maximumTabCount)))
+    }
+
     /// Makes the tab bar (or a single list) from the tabs turned on in Settings.
     private func buildRoot() {
         guard let interface else { return }
-        shownTabs = CarPlayItems.tabs
+        shownTabs = Self.wantedTabs
         cardsOn = Self.cardsAvailable
         tabs = shownTabs.map { tab in
             let t = CPListTemplate(title: tab.name, sections: [])
@@ -100,7 +124,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             t.tabImage = UIImage(systemName: tab.symbol)
             return TabState(tab: tab, template: t)
         }
-        lastMode = CarPlayContent.mode(AppModel.shared)
+        lastEvents = Events(AppModel.shared)
         for s in tabs { fill(s, force: true) }
         let root: CPTemplate = tabs.count > 1
             ? CPTabBarTemplate(templates: tabs.map(\.template))
@@ -110,17 +134,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     // MARK: Refresh
 
-    /// Runs every second. A tab changes at most every 2 s (CarPlay throttles template updates),
-    /// at once when it changes shape, the bike starts or stops charging, or a turn signal changes.
+    /// Checks every second, but a tab's numbers change at most every 10 s (refreshInterval). Events
+    /// (turn signal, ride mode, charging, connection, ride started or finished) and rows that come
+    /// or go show at once.
     private func refresh() {
         let model = AppModel.shared
-        if CarPlayItems.tabs != shownTabs || Self.cardsAvailable != cardsOn {
+        if Self.wantedTabs != shownTabs || Self.cardsAvailable != cardsOn {
             buildRoot()
         } else {
-            let mode = CarPlayContent.mode(model)
-            let urgent = mode != lastMode || model.blinker != lastBlinker
-            lastMode = mode
-            lastBlinker = model.blinker
+            let events = Events(model)
+            let urgent = events != lastEvents
+            lastEvents = events
             for s in tabs { fill(s, urgent: urgent) }
         }
         updateAlerts(model, now: Date().timeIntervalSince1970)
@@ -133,7 +157,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let now = Date().timeIntervalSince1970
         guard force || page != s.page else { return }
         let reshape = force || page.layout != s.page?.layout
-        guard reshape || urgent || now - s.lastPush >= 2 else { return }
+        guard reshape || urgent || now - s.lastPush >= Self.refreshInterval else { return }
         if reshape { rebuild(s, page) } else { update(s, page) }
         s.page = page
         s.lastPush = now
@@ -157,6 +181,15 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         s.rows = [:]
         let items = page.rows.map { r -> CPListItem in
             let item = CPListItem(text: r.title, detailText: r.detail)
+            if r.tappable {
+                item.handler = { [weak self] _, done in
+                    MainActor.assumeIsolated {
+                        CarPlayContent.rideButtonTapped(AppModel.shared)
+                        if let self { for t in self.tabs where t.tab == .journey { self.fill(t, urgent: true) } }
+                    }
+                    done()
+                }
+            }
             s.rows[r.id] = item
             return item
         }

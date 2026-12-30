@@ -12,7 +12,15 @@ struct Ride: Codable, Identifiable, Hashable {
     var regenKWh: Double?
     var socStart: Double?
     var socEnd: Double?
+    // Throttle while moving: % × seconds, and the seconds it was known for (rides since 1.0.42).
+    var throttlePctSeconds: Double?
+    var throttleSeconds: Double?
 
+    /// Average throttle while moving; nil until there is a minute of readings.
+    var avgThrottlePct: Double? {
+        guard let sum = throttlePctSeconds, let t = throttleSeconds, t >= 60 else { return nil }
+        return sum / t
+    }
     var duration: TimeInterval { end.timeIntervalSince(start) }
     var avgMovingSpeedKmh: Double { movingSeconds > 0 ? distanceKm / (movingSeconds / 3600) : 0 }
     /// nil when the saved numbers can't be right (rides recorded before 1.0.30 could count almost
@@ -50,6 +58,7 @@ final class RideTracker: NSObject, ObservableObject {
     private var locationForABRP = false
     private var lastEnergyTick: TimeInterval?
     private var lastSpeedTick: TimeInterval?
+    private var lastThrottleTick: TimeInterval?
     /// When the bike last gave a speed. While it does, it alone sets top speed and moving time;
     /// GPS fills in only when the bike's speed isn't coming through.
     private var bikeSpeedTime: TimeInterval = 0
@@ -80,6 +89,7 @@ final class RideTracker: NSObject, ObservableObject {
         lastLocation = nil
         lastEnergyTick = nil
         lastSpeedTick = nil
+        lastThrottleTick = nil
         bikeSpeedTime = 0
         updateBackgroundPolicy()
         manager.startUpdatingLocation()
@@ -124,7 +134,8 @@ final class RideTracker: NSObject, ObservableObject {
 
     /// Called by the refresh timer with the latest decoded values.
     /// powerKW: positive = drawing from battery, negative = regen.
-    func tick(powerKW: Double?, soc: Double?, bikeSpeedKmh: Double? = nil) {
+    /// throttlePct: only while fresh.
+    func tick(powerKW: Double?, soc: Double?, bikeSpeedKmh: Double? = nil, throttlePct: Double? = nil) {
         guard var ride = active else { return }
         let now = Date().timeIntervalSince1970
         if let v = bikeSpeedKmh {
@@ -152,6 +163,14 @@ final class RideTracker: NSObject, ObservableObject {
             }
         }
         lastEnergyTick = powerKW == nil ? nil : now
+        if let th = throttlePct, let last = lastThrottleTick, liveSpeedKmh > 3 {
+            let dt = now - last
+            if dt > 0, dt < 5 {   // skip gaps, as above
+                ride.throttlePctSeconds = (ride.throttlePctSeconds ?? 0) + th * dt
+                ride.throttleSeconds = (ride.throttleSeconds ?? 0) + dt
+            }
+        }
+        lastThrottleTick = throttlePct == nil ? nil : now
         if let soc {
             if ride.socStart == nil { ride.socStart = soc }
             ride.socEnd = soc

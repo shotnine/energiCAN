@@ -16,7 +16,7 @@ struct CarPlaySettingsView: View {
             } header: {
                 Text("Tabs")
             } footer: {
-                Text("With every tab off, the Ride tab still shows. The button sits at the top right of each tab.")
+                Text("With every tab off, the Ride tab still shows. The button sits at the top right of each tab.\n\nNumbers refresh every 10 seconds, the fastest Apple allows for this kind of app. Turn signals, ride mode and charging changes show right away. Live speed, power and throttle are on the phone's dash.")
             }
 
             Section {
